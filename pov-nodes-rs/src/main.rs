@@ -1,4 +1,4 @@
-//! Pov'Icon — interface Rust (egui) sur le moteur Python existant.
+//! Pov'Nodes — interface Rust (egui) sur le moteur Python existant.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -14,7 +14,7 @@ use eframe::egui;
 /// Icône de la fenêtre et de la barre des tâches : décodée depuis le .ico du
 /// projet (même source que la ressource embarquée par build.rs).
 fn app_icon() -> Option<egui::IconData> {
-    const ICO: &[u8] = include_bytes!("../../Pov-icon.ico");
+    const ICO: &[u8] = include_bytes!("../../Pov-nodes.ico");
     let img = image::load_from_memory(ICO).ok()?.to_rgba8();
     let (w, h) = (img.width(), img.height());
     Some(egui::IconData {
@@ -25,9 +25,10 @@ fn app_icon() -> Option<egui::IconData> {
 }
 
 fn main() -> eframe::Result {
+    state::adopt_old_settings();
     let icon = app_icon();
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Pov'Icon")
+        .with_title("Pov'Nodes")
         .with_inner_size([1180.0, 720.0])
         .with_min_inner_size([820.0, 520.0]);
     if let Some(icon) = icon {
@@ -38,8 +39,8 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "PovIcon",
+        "PovNodes",
         options,
-        Box::new(|cc| Ok(Box::new(app::IcoToolApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(app::PovNodesApp::new(cc)))),
     )
 }

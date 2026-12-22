@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="assets/icon.png" alt="Pov'Icon" width="160">
+<img src="assets/icon.png" alt="Pov'Nodes" width="160">
 
-# Pov'Icon
+# Pov'Nodes
 
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue)
 ![python](https://img.shields.io/badge/Python-3.10%2B-informational)
@@ -10,15 +10,17 @@
 ![license](https://img.shields.io/badge/license-MIT-green)
 
 > **🤖 Agent or script? → [AGENTS.md](AGENTS.md)** — full documentation of
-> the CLI (`python -m ico_tool.cli`, JSON report), the MCP server
-> (`python -m ico_tool.mcp_server`) and the JSONL engine: workflows, flags,
+> the CLI (`python -m pov_nodes.cli`, JSON report), the MCP server
+> (`python -m pov_nodes.mcp_server`) and the JSONL engine: workflows, flags,
 > protocol, guarantees, recipes.
 
-**Pov'Icon** turns your PNGs into clean icons: **Windows ICO** (transparency
+**Pov'Nodes** turns your PNGs into clean icons: **Windows ICO** (transparency
 guaranteed at every size), **macOS ICNS**, **Linux hicolor sets**, plus
 full-resolution and square PNGs — with background removal, cropping,
 resizing and batches, on a small **node canvas**: link the steps you need,
 see the result of each one, save the chain as a preset.
+
+<sub>Formerly Pov'Icon.</sub>
 
 </div>
 
@@ -43,7 +45,7 @@ see the result of each one, save the chain as a preset.
 ## How it works
 
 Two layers: a light **Rust** GUI (egui/eframe) and a **Python engine**
-(`ico_tool`, JSON-lines over stdio) doing the image work with Pillow / numpy /
+(`pov_nodes`, JSON-lines over stdio) doing the image work with Pillow / numpy /
 scipy / rembg. The GUI edits a workflow (a small JSON graph) and the engine
 runs it — the very same document the CLI and AI agents use. Every `.ico`
 entry is written as a 32-bit DIB + AND mask, so Windows honours alpha at
@@ -53,10 +55,10 @@ entry is written as a 32-bit DIB + AND mask, so Windows honours alpha at
 
 ### Windows
 
-1. Download `pov-icon-windows.zip` from
-   [Releases](https://github.com/ArthurReboulSalze/pov-icon/releases) and
+1. Download `pov-nodes-windows.zip` from
+   [Releases](https://github.com/ArthurReboulSalze/pov-nodes/releases) and
    unzip it wherever you like.
-2. Run `Lancer PovIcon.bat` (or `pov-icon.exe`).
+2. Run `Lancer PovNodes.bat` (or `pov-nodes.exe`).
 3. You need **Python 3.10+** on the machine; on first launch the app checks
    the dependencies and offers to install them with one click (`pip`).
    Otherwise: `pip install -r requirements.txt`.
@@ -66,13 +68,13 @@ entry is written as a 32-bit DIB + AND mask, so Windows honours alpha at
 
 ### Linux
 
-1. Download `pov-icon-linux.tar.gz` from the Releases page, then:
+1. Download `pov-nodes-linux.tar.gz` from the Releases page, then:
 
    ```sh
-   tar xzf pov-icon-linux.tar.gz
-   cd pov-icon
-   chmod +x pov-icon
-   ./lancer-pov-icon.sh        # or ./pov-icon
+   tar xzf pov-nodes-linux.tar.gz
+   cd pov-nodes
+   chmod +x pov-nodes
+   ./lancer-pov-nodes.sh        # or ./pov-nodes
    ```
 
 2. Python side: `python3 -m pip install -r requirements.txt`
@@ -83,10 +85,10 @@ Python ≥ 3.10 required. Binaries are built for x86_64 (glibc ≥ 2.17).
 ### From source
 
 ```sh
-git clone https://github.com/ArthurReboulSalze/pov-icon
-cd pov-icon/ico-tool-rs
+git clone https://github.com/ArthurReboulSalze/pov-nodes
+cd pov-nodes/pov-nodes-rs
 cargo build --release          # Rust 1.95, pinned via rust-toolchain.toml
-../Lancer\ PovIcon.bat         # or ./lancer-pov-icon.sh
+../Lancer\ PovNodes.bat         # or ./lancer-pov-nodes.sh
 ```
 
 ## Usage
@@ -119,13 +121,13 @@ fully local.
 
 ```sh
 # convert one image, ICO only, written next to the input
-python -m ico_tool.cli image.png
+python -m pov_nodes.cli image.png
 
 # batch: several inputs, solid-colour background auto-detected, ICO + PNG
-python -m ico_tool.cli img1.png img2.png --bg auto -f ico,img -o out/
+python -m pov_nodes.cli img1.png img2.png --bg auto -f ico,img -o out/
 
 # AI cut-out (BEN3), square PNG at 512 px, machine-readable report
-python -m ico_tool.cli art/*.png --ai ben3 -f ico,sq --base 512 --json
+python -m pov_nodes.cli art/*.png --ai ben3 -f ico,sq --base 512 --json
 ```
 
 Formats: `ico`, `icns`, `png` (Linux hicolor set), `img` (full-resolution

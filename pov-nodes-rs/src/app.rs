@@ -25,7 +25,7 @@ enum PyState {
     Installing,
 }
 
-pub struct IcoToolApp {
+pub struct PovNodesApp {
     flow: FlowView,
     engine: Option<Engine>,
     theme: ThemeChoice,
@@ -46,7 +46,7 @@ fn default_workflow(dir: &str) -> serde_json::Value {
     }})
 }
 
-impl IcoToolApp {
+impl PovNodesApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config = Config::load();
         let theme = config.theme().unwrap_or(ThemeChoice::Fonce);
@@ -66,7 +66,7 @@ impl IcoToolApp {
         // le dossier d'export choisi avec les versions précédentes reste
         // celui des fichiers écrits
         let start = default_workflow(config.dest.as_deref().unwrap_or(""));
-        IcoToolApp {
+        PovNodesApp {
             flow: FlowView::new(Some(session_path()), start),
             engine: None,
             theme,
@@ -213,7 +213,7 @@ impl IcoToolApp {
     }
 }
 
-impl eframe::App for IcoToolApp {
+impl eframe::App for PovNodesApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_python();

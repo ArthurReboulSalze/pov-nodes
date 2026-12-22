@@ -1,4 +1,4 @@
-# Moteur de Pov'Icon — dépendances Python (3.10+)
+# Moteur de Pov'Nodes — dépendances Python (3.10+)
 pillow>=11
 numpy>=2
 scipy>=1.15

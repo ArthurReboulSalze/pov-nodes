@@ -395,7 +395,7 @@ fn stopping_twice_restarts_the_engine() {
 
 #[test]
 fn work_is_kept_between_two_sessions() {
-    let dir = std::env::temp_dir().join(format!("povicon-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("povnodes-test-{}", std::process::id()));
     let path = dir.join("workflow.json");
     let open = || {
         let mut f = FlowView::new(Some(path.clone()), chain().to_json(&catalog()));

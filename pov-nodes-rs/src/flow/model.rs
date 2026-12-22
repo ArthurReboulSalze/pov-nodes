@@ -1,6 +1,6 @@
 //! Document d'un workflow côté fenêtre : briques, liens, positions.
 //!
-//! Même format JSON que le moteur Python (`ico_tool/graph.py`) : ce que la
+//! Même format JSON que le moteur Python (`pov_nodes/graph.py`) : ce que la
 //! fenêtre édite est exactement ce que le CLI et les agents exécutent. Rien
 //! ici ne connaît une brique en particulier, tout vient du catalogue.
 

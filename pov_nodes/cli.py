@@ -1,16 +1,16 @@
-"""CLI de Pov'Icon : conversions PNG → icônes sans interface.
+"""CLI de Pov'Nodes : conversions PNG → icônes sans interface.
 
 Même moteur que l'application (détourage, recadrage, exports), pilotable par
 des scripts ou un agent. Sortie lisible par défaut, `--json` pour une sortie
 machine ; codes de retour : 0 = tout ok, 1 = échecs partiels, 2 = arguments.
 
 Exemples :
-    python -m ico_tool.cli image.png
-    python -m ico_tool.cli img1.png img2.png -f ico,img -o sortie/
-    python -m ico_tool.cli *.png --ai ben3 -f ico --base 512 --json
+    python -m pov_nodes.cli image.png
+    python -m pov_nodes.cli img1.png img2.png -f ico,img -o sortie/
+    python -m pov_nodes.cli *.png --ai ben3 -f ico --base 512 --json
 
 Workflows (graphes de briques, voir `cli_graph`) :
-    python -m ico_tool.cli nodes | validate | run | preview | presets
+    python -m pov_nodes.cli nodes | validate | run | preview | presets
 """
 
 import argparse
@@ -70,7 +70,7 @@ def parse_rect(text):
 
 def build_parser():
     ap = argparse.ArgumentParser(
-        prog="python -m ico_tool.cli",
+        prog="python -m pov_nodes.cli",
         description="Convert PNG images into icons (ICO / ICNS / Linux sets / "
                     "full-res and square PNGs), with optional background "
                     "removal. Runs fully locally.",

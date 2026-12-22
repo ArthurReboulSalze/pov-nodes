@@ -60,7 +60,7 @@ pub struct S {
 }
 
 pub const FR: S = S {
-    title: "Pov'Icon",
+    title: "Pov'Nodes",
     model_ben3: "BEN3 (recommandé)",
     model_birefnet: "BiRefNet général",
     model_isnet: "ISNet général",
@@ -75,7 +75,7 @@ pub const FR: S = S {
 };
 
 pub const EN: S = S {
-    title: "Pov'Icon",
+    title: "Pov'Nodes",
     model_ben3: "BEN3 (recommended)",
     model_birefnet: "BiRefNet general",
     model_isnet: "ISNet general",
@@ -90,7 +90,7 @@ pub const EN: S = S {
 };
 
 pub const ES: S = S {
-    title: "Pov'Icon",
+    title: "Pov'Nodes",
     model_ben3: "BEN3 (recomendado)",
     model_birefnet: "BiRefNet general",
     model_isnet: "ISNet general",
@@ -105,7 +105,7 @@ pub const ES: S = S {
 };
 
 pub const IT: S = S {
-    title: "Pov'Icon",
+    title: "Pov'Nodes",
     model_ben3: "BEN3 (consigliato)",
     model_birefnet: "BiRefNet generale",
     model_isnet: "ISNet generale",

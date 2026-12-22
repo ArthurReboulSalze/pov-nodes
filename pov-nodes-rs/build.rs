@@ -6,7 +6,7 @@ fn main() {
         return;
     }
     let mut res = winresource::WindowsResource::new();
-    res.set_icon("../Pov-icon.ico");
+    res.set_icon("../Pov-nodes.ico");
     if let Err(e) = res.compile() {
         // Ne pas casser le build si rc.exe manque : l'exécutable restera
         // sans icône intégrée, l'icône de fenêtre (runtime) suffit.

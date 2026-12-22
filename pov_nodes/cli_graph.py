@@ -31,7 +31,7 @@ def _setting(text):
 
 
 def build_parser():
-    ap = argparse.ArgumentParser(prog="python -m ico_tool.cli")
+    ap = argparse.ArgumentParser(prog="python -m pov_nodes.cli")
     sub = ap.add_subparsers(dest="command", required=True)
 
     def command(name, help_, func, workflow=False):

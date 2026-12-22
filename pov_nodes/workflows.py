@@ -5,10 +5,10 @@ Un preset est un graphe sans ses fichiers d'entrée :
 
     {"version": 1, "name": "ai-cutout", "description": "…", "nodes": {…}}
 
-Les presets fournis vivent dans `ico_tool/presets/` ; ceux de l'utilisateur
-dans son dossier de configuration (`%APPDATA%\\IcoTool\\presets` sous
-Windows, `~/.config/IcoTool/presets` ailleurs), ou dans le dossier donné par
-la variable d'environnement ICO_TOOL_PRESETS. Un preset utilisateur masque
+Les presets fournis vivent dans `pov_nodes/presets/` ; ceux de l'utilisateur
+dans son dossier de configuration (`%APPDATA%\\PovNodes\\presets` sous
+Windows, `~/.config/PovNodes/presets` ailleurs), ou dans le dossier donné par
+la variable d'environnement POV_NODES_PRESETS. Un preset utilisateur masque
 un preset fourni du même nom.
 """
 
@@ -16,6 +16,7 @@ import copy
 import json
 import os
 import re
+import shutil
 
 from .graph import RUN_ONLY, GraphError, analyse, default_registry
 from .nodes.load import accepts
@@ -103,17 +104,34 @@ def bind_inputs(doc, paths, node=None, registry=None):
 
 # -------------------------------------------------------------------- presets
 
-def presets_dir():
-    """Dossier des presets de l'utilisateur."""
-    override = os.environ.get("ICO_TOOL_PRESETS")
-    if override:
-        return override
+def config_dir():
+    """Dossier de configuration de l'utilisateur.
+
+    L'application s'appelait Pov'Icon : au premier appel, son dossier
+    « IcoTool » est recopié (l'original reste en place). La fenêtre fait la
+    même chose, voir state.rs."""
     if os.name == "nt":
         base = os.environ.get("APPDATA") or os.path.expanduser("~")
     else:
         base = os.environ.get("XDG_CONFIG_HOME") or \
             os.path.join(os.path.expanduser("~"), ".config")
-    return os.path.join(base, "IcoTool", "presets")
+    folder, old = os.path.join(base, "PovNodes"), os.path.join(base, "IcoTool")
+    if not os.path.exists(folder) and os.path.isdir(old):
+        tmp = f"{folder}.{os.getpid()}.tmp"
+        try:
+            shutil.copytree(old, tmp)
+            os.rename(tmp, folder)      # d'un coup : jamais à moitié recopié
+        except OSError:
+            shutil.rmtree(tmp, ignore_errors=True)
+    return folder
+
+
+def presets_dir():
+    """Dossier des presets de l'utilisateur."""
+    override = os.environ.get("POV_NODES_PRESETS")
+    if override:
+        return override
+    return os.path.join(config_dir(), "presets")
 
 
 def _check_name(name):

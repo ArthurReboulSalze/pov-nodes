@@ -2633,7 +2633,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pov-icon"
+name = "pov-nodes"
 version = "0.1.0"
 dependencies = [
  "base64",

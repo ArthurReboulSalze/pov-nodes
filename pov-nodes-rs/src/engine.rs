@@ -1,6 +1,6 @@
-//! Pont vers le serveur Python (`ico_tool.server`, JSON-lines sur stdio).
+//! Pont vers le serveur Python (`pov_nodes.server`, JSON-lines sur stdio).
 //!
-//! Un processus `python -m ico_tool.server` est lancé au démarrage ; un
+//! Un processus `python -m pov_nodes.server` est lancé au démarrage ; un
 //! thread lecteur pousse chaque ligne de sortie dans un canal mpsc que l'UI
 //! consomme. L'envoi se fait depuis le thread UI (lignes courtes).
 
@@ -13,25 +13,25 @@ use std::sync::Mutex;
 /// Dépendances Python du moteur (vérifiées / installables via pip).
 pub const PYTHON_DEPS: &[&str] = &["pillow", "numpy", "scipy", "rembg", "onnxruntime"];
 
-/// Chemin du journal du moteur (stderr de ico_tool.server) : sans lui, un
+/// Chemin du journal du moteur (stderr de pov_nodes.server) : sans lui, un
 /// crash natif partirait sans trace.
 fn log_path() -> PathBuf {
     let base = std::env::var("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir());
-    let dir = base.join("IcoTool");
+    let dir = base.join("PovNodes");
     let _ = std::fs::create_dir_all(&dir);
     dir.join("moteur.log")
 }
 
 /// Tue les serveurs orphelins d'une session précédente : un python
-/// `ico_tool.server` dont le parent est mort ne sert plus à rien et peut
+/// `pov_nodes.server` dont le parent est mort ne sert plus à rien et peut
 /// garder des fichiers ouverts. Asynchrone, sans fenêtre.
 pub fn cleanup_orphans() {
     std::thread::spawn(|| {
         let script = concat!(
             "$srv = Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | ",
-            "Where-Object { $_.CommandLine -like '*ico_tool.server*' };
+            "Where-Object { $_.CommandLine -like '*pov_nodes.server*' };
 ",
             "foreach ($p in $srv) {
 ",
@@ -78,12 +78,12 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Lance le serveur Python. Le dossier contenant `ico_tool/server.py` est
+    /// Lance le serveur Python. Le dossier contenant `pov_nodes/server.py` est
     /// recherché autour de l'exécutable (3 niveaux vers le haut).
     pub fn spawn() -> Result<Engine, String> {
         let package_root = find_package_root()
-            .ok_or("dossier ico_tool introuvable autour de l'exécutable")?;
-        let python = std::env::var("ICO_TOOL_PYTHON").unwrap_or_else(|_| "python".into());
+            .ok_or("dossier pov_nodes introuvable autour de l'exécutable")?;
+        let python = std::env::var("POV_NODES_PYTHON").unwrap_or_else(|_| "python".into());
         use std::io::Write as _;
         let mut log = std::fs::OpenOptions::new()
             .create(true)
@@ -98,7 +98,7 @@ impl Engine {
             );
         }
         let mut cmd = Command::new(python);
-        cmd.args(["-m", "ico_tool.server"])
+        cmd.args(["-m", "pov_nodes.server"])
             .current_dir(&package_root)
             .env("PYTHONIOENCODING", "utf-8")
             .stdin(Stdio::piped())
@@ -192,7 +192,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 }
 
 fn python_bin() -> String {
-    std::env::var("ICO_TOOL_PYTHON").unwrap_or_else(|_| "python".into())
+    std::env::var("POV_NODES_PYTHON").unwrap_or_else(|_| "python".into())
 }
 
 /// Vérifie (bloquant, ~2-4 s : importer rembg charge onnxruntime) que Python
@@ -262,11 +262,11 @@ pub fn spawn_install(tx: std::sync::mpsc::Sender<PyMsg>) {
 }
 
 /// Remonte depuis l'exécutable (target/release/…) jusqu'au dossier qui
-/// contient ico_tool/server.py.
+/// contient pov_nodes/server.py.
 fn find_package_root() -> Option<PathBuf> {
     let mut dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
     for _ in 0..5 {
-        if dir.join("ico_tool").join("server.py").is_file() {
+        if dir.join("pov_nodes").join("server.py").is_file() {
             return Some(dir);
         }
         dir = dir.parent()?.to_path_buf();

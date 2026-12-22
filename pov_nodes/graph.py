@@ -18,7 +18,7 @@ briques à plusieurs entrées. Une sortie peut alimenter plusieurs briques
 le moteur.
 
 Ce module ne connaît aucune brique : chacune se déclare par un `NodeSpec`
-(voir le paquet `ico_tool.nodes`).
+(voir le paquet `pov_nodes.nodes`).
 """
 
 import copy

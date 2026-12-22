@@ -1,15 +1,15 @@
-# AGENTS.md — Pov'Icon for agents and scripts
+# AGENTS.md — Pov'Nodes for agents and scripts
 
-Everything a script or AI agent needs to drive Pov'Icon without the GUI.
+Everything a script or AI agent needs to drive Pov'Nodes without the GUI.
 Three integrations are available, all on the same engine:
 
-1. **CLI** — `python -m ico_tool.cli` : one-shot conversions, batch of
+1. **CLI** — `python -m pov_nodes.cli` : one-shot conversions, batch of
    inputs, workflows (graphs of nodes), machine-readable `--json` report.
    **Start here** from a script or a shell.
-2. **MCP server** — `python -m ico_tool.mcp_server` : the workflows as tools
+2. **MCP server** — `python -m pov_nodes.mcp_server` : the workflows as tools
    for Claude and other MCP clients, with image previews the agent can look
    at. **Start here** from an AI assistant.
-3. **JSONL engine** — `python -m ico_tool.server` : a long-lived stdio
+3. **JSONL engine** — `python -m pov_nodes.server` : a long-lived stdio
    server: the workflow operations the GUI itself runs on (validation,
    per-node previews, cancellable runs, presets).
 
@@ -26,10 +26,10 @@ download their weights once to the user cache (`~/.rembg`).
 
 ---
 
-## CLI — `python -m ico_tool.cli`
+## CLI — `python -m pov_nodes.cli`
 
 ```
-usage: python -m ico_tool.cli INPUT [INPUT...] [options]
+usage: python -m pov_nodes.cli INPUT [INPUT...] [options]
 
 -o, --out DIR          output directory (default: each image's folder)
 -f, --formats LIST     subset of ico,icns,png,img,sq (default: ico)
@@ -104,13 +104,13 @@ original image; it is `null` when the image was used whole.
 
 ```sh
 # cut out the subject with AI and emit one .ico per image (parallel-safe)
-python -m ico_tool.cli "art/*.png" --ai ben3 -f ico -o out/ --json > report.json
+python -m pov_nodes.cli "art/*.png" --ai ben3 -f ico -o out/ --json > report.json
 
 # check a cut-out before writing icons (see "Workflows" below)
-python -m ico_tool.cli preview ai-cutout photo.png -o check.png --background checker
+python -m pov_nodes.cli preview ai-cutout photo.png -o check.png --background checker
 
 # squares for a web/app manifest
-python -m ico_tool.cli logo.png -f sq --base 512 -o site/icons/
+python -m pov_nodes.cli logo.png -f sq --base 512 -o site/icons/
 ```
 
 Wildcards are expanded by the CLI itself, so they also work where the shell
@@ -124,7 +124,7 @@ jq -r '.results[] | select(.status=="ok") | .written[]' report.json
 
 ---
 
-## JSONL engine — `python -m ico_tool.server`
+## JSONL engine — `python -m pov_nodes.server`
 
 Long-lived server: one JSON object per line on stdin → one JSON object per
 line on stdout. UTF-8 is enforced on both ends by the app; if you spawn it
@@ -178,8 +178,8 @@ a failing file does not stop the others.
   can simply respawn the process (state is per-session, nothing to
   restore).
 - Native-library stderr is logged to
-  `%LOCALAPPDATA%\IcoTool\moteur.log` (Windows) or
-  `~/.local/share/IcoTool/moteur.log` (Linux) — check there if a run
+  `%LOCALAPPDATA%\PovNodes\moteur.log` (Windows) or
+  `~/.local/share/PovNodes/moteur.log` (Linux) — check there if a run
   crashes without a Python traceback.
 - Orphaned servers from a killed session are cleared on the next app start;
   a script should `kill` its own server after use (`stdin.close()` then
@@ -223,18 +223,18 @@ with `"when": {"mode": ["auto"]}` only has an effect in those cases.
 
 The GUI edits this same document: what you build on its canvas can be saved
 to a file or as a preset and run as is from the CLI, and the other way
-round. Its current workflow is kept in `%APPDATA%\IcoTool\workflow.json`.
+round. Its current workflow is kept in `%APPDATA%\PovNodes\workflow.json`.
 
 ### From the CLI
 
 ```sh
-python -m ico_tool.cli nodes --json              # catalogue: params, types, bounds, defaults
-python -m ico_tool.cli presets                   # list ; show|save|delete NAME
-python -m ico_tool.cli validate graph.json art/*.png --json
-python -m ico_tool.cli preview ai-cutout photo.png --node matte -o check.png --background checker
-python -m ico_tool.cli run ai-cutout art/*.png -o out/ --set crop.padding=8 --json
-python -m ico_tool.cli presets show ai-cutout > mine.json     # a starting point to edit
-python -m ico_tool.cli presets save "my icons" mine.json --description "what it is for"
+python -m pov_nodes.cli nodes --json              # catalogue: params, types, bounds, defaults
+python -m pov_nodes.cli presets                   # list ; show|save|delete NAME
+python -m pov_nodes.cli validate graph.json art/*.png --json
+python -m pov_nodes.cli preview ai-cutout photo.png --node matte -o check.png --background checker
+python -m pov_nodes.cli run ai-cutout art/*.png -o out/ --set crop.padding=8 --json
+python -m pov_nodes.cli presets show ai-cutout > mine.json     # a starting point to edit
+python -m pov_nodes.cli presets save "my icons" mine.json --description "what it is for"
 ```
 
 - Files go to the `load` node (`--source NODE` if there are several), `-o`
@@ -249,15 +249,15 @@ python -m ico_tool.cli presets save "my icons" mine.json --description "what it 
 ### From an MCP client
 
 Stdio server, no extra dependency. It needs `PYTHONPATH` to point at the
-folder that contains `ico_tool`:
+folder that contains `pov_nodes`:
 
 ```json
 {
   "mcpServers": {
-    "pov-icon": {
+    "pov-nodes": {
       "command": "python",
-      "args": ["-m", "ico_tool.mcp_server"],
-      "env": {"PYTHONPATH": "C:/path/to/pov-icon"}
+      "args": ["-m", "pov_nodes.mcp_server"],
+      "env": {"PYTHONPATH": "C:/path/to/pov-nodes"}
     }
   }
 }
@@ -278,7 +278,7 @@ work. An AI cut-out done for a preview is reused by the run.
 ### From Python
 
 ```python
-from ico_tool import api
+from pov_nodes import api
 
 doc = api.resolve("ai-cutout", ["photo.png"], settings={"crop.padding": 8})
 api.check(doc)              # {"ok", "errors": [{code, message, node}], "warnings": […]}
@@ -295,9 +295,11 @@ report = api.run(doc, on_event=print)
 - Presets are saved graphs without their input files. Built-in: `icon`,
   `ai-cutout`, `solid-background`, `app-icons`. A user preset hides the
   built-in one of the same name.
-- User presets are JSON files in `%APPDATA%\IcoTool\presets` (Windows) or
-  `~/.config/IcoTool/presets`; set `ICO_TOOL_PRESETS` to use another folder.
-- To add a node, drop a module exposing a `SPEC` in `ico_tool/nodes/`: it
+- User presets are JSON files in `%APPDATA%\PovNodes\presets` (Windows) or
+  `~/.config/PovNodes/presets`; set `POV_NODES_PRESETS` to use another folder.
+- The app used to be called Pov'Icon (`ico_tool`): on first use, its old
+  `IcoTool` settings folder is copied to `PovNodes`; the original is kept.
+- To add a node, drop a module exposing a `SPEC` in `pov_nodes/nodes/`: it
   shows up in the catalogue on its own.
 
 ---
@@ -307,9 +309,9 @@ report = api.run(doc, on_event=print)
 For in-process use, import the engine modules directly:
 
 ```python
-from ico_tool.processing import load_image, trim_transparent, prepare_base
-from ico_tool.matting import remove_solid_background, ai_extract, detect_bg_color
-from ico_tool import exporters
+from pov_nodes.processing import load_image, trim_transparent, prepare_base
+from pov_nodes.matting import remove_solid_background, ai_extract, detect_bg_color
+from pov_nodes import exporters
 
 img = load_image("photo.png")
 bg = detect_bg_color(img) or (255, 255, 255)
@@ -325,14 +327,14 @@ exporters.export_png_set(trimmed, "out", "photo")
 ## Repo layout
 
 ```
-ico_tool/     Python engine (graph, executor, workflows, processing, matting,
+pov_nodes/     Python engine (graph, executor, workflows, processing, matting,
               exporters) and its entry points (cli, server, mcp_server),
               which share api.py
   nodes/      one module per node
   presets/    built-in workflow presets
-ico-tool-rs/  Rust UI (egui/eframe): the node canvas, in src/flow
+pov-nodes-rs/  Rust UI (egui/eframe): the node canvas, in src/flow
 assets/       README media
-Lancer PovIcon.bat / lancer-pov-icon.sh   launchers (repo build or release)
+Lancer PovNodes.bat / lancer-pov-nodes.sh   launchers (repo build or release)
 tests…        kept out of the public repo
 ```
 

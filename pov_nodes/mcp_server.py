@@ -1,6 +1,6 @@
-"""Serveur MCP (Model Context Protocol) : Pov'Icon comme outils d'un agent.
+"""Serveur MCP (Model Context Protocol) : Pov'Nodes comme outils d'un agent.
 
-    python -m ico_tool.mcp_server
+    python -m pov_nodes.mcp_server
 
 Transport stdio : un message JSON-RPC 2.0 par ligne. Le serveur parle les
 deux générations du protocole :
@@ -23,7 +23,7 @@ import threading
 from . import api, matting
 from .executor import Cancelled, Executor, NodeFailure
 
-SERVER_INFO = {"name": "pov-icon", "title": "Pov'Icon", "version": "0.1.0"}
+SERVER_INFO = {"name": "pov-nodes", "title": "Pov'Nodes", "version": "0.1.0"}
 MODERN = ("2026-07-28",)
 LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 _META = "io.modelcontextprotocol/"
@@ -33,7 +33,7 @@ METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL = -32601, -32602, -32603
 UNSUPPORTED_VERSION = -32022
 
 INSTRUCTIONS = """\
-Pov'Icon turns images into icons (Windows .ico, macOS .icns, Linux hicolor, \
+Pov'Nodes turns images into icons (Windows .ico, macOS .icns, Linux hicolor, \
 PNG), with background removal, cropping and resizing. Everything runs locally.
 
 A workflow is a small graph of nodes: load -> (matte_color | matte_ai) -> \
