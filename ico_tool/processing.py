@@ -1,5 +1,8 @@
 """Chargement, recadrage des bords transparents et mise à l'échelle de l'image."""
 
+import os
+import re
+
 import numpy as np
 from PIL import Image
 from scipy import ndimage
@@ -7,6 +10,20 @@ from scipy import ndimage
 Image.MAX_IMAGE_PIXELS = None
 
 LOAD_FORMATS = ("PNG", "JPEG", "BMP", "WEBP", "TIFF")
+LOAD_EXTENSIONS = ("png", "jpg", "jpeg", "bmp", "webp", "tif", "tiff")
+
+RESAMPLE = {
+    "lanczos": Image.LANCZOS,
+    "bicubic": Image.BICUBIC,
+    "bilinear": Image.BILINEAR,
+    "nearest": Image.NEAREST,
+}
+
+
+def stem_name(path):
+    """Nom de base nettoyé dérivé du fichier (nom d'export par défaut)."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return re.sub(r"[^\w\- ]", "", stem).strip() or "icone"
 
 
 def load_image(path):
@@ -62,6 +79,37 @@ def trim_transparent(img, tolerance=0, padding=0):
         right = min(img.width, right + padding)
         bottom = min(img.height, bottom + padding)
     return img.crop((left, top, right, bottom))
+
+
+def fit_canvas(img, width, height, mode="ajuster", resample=Image.LANCZOS):
+    """Amène l'image dans un canevas `width` × `height` sans la déformer.
+
+    - « ajuster » : l'image entière tient dans le canevas, centrée, le reste
+      est transparent.
+    - « remplir » : mise à l'échelle pour couvrir le canevas puis recadrage
+      centré (le débord est perdu).
+    """
+    width, height = int(width), int(height)
+    if width <= 0 or height <= 0:
+        raise ValueError("taille invalide")
+    w, h = img.size
+    if mode == "remplir":
+        scale = max(width / w, height / h)
+        new_w = max(width, round(w * scale))
+        new_h = max(height, round(h * scale))
+        resized = img.resize((new_w, new_h), resample)
+        left = (new_w - width) // 2
+        top = (new_h - height) // 2
+        return resized.crop((left, top, left + width, top + height))
+    scale = min(width / w, height / h)
+    new_w = max(1, min(width, round(w * scale)))
+    new_h = max(1, min(height, round(h * scale)))
+    resized = img.resize((new_w, new_h), resample)
+    canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    # collage sans masque : les pixels semi-transparents gardent leur
+    # couleur et leur alpha tels quels
+    canvas.paste(resized, ((width - new_w) // 2, (height - new_h) // 2))
+    return canvas
 
 
 def prepare_base(img, size, mode="ajuster"):

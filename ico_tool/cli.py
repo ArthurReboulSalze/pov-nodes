@@ -16,16 +16,17 @@ import os
 import re
 import sys
 
-from . import exporters, matting
-from .processing import load_image, prepare_base, trim_transparent
+from . import matting
+from .executor import Executor
+from .graph import Graph, GraphError, default_registry
+from .processing import stem_name
+from .workflows import icon_workflow
 
 FORMATS = ("ico", "icns", "png", "img", "sq")
 
-
-def stem_name(path):
-    """Nom de base nettoyé, comme l'interface."""
-    stem = os.path.splitext(os.path.basename(path))[0]
-    return re.sub(r"[^\w\- ]", "", stem).strip() or "icone"
+# formats du CLI -> formats de la brique Enregistrer
+SAVE_FORMATS = {"ico": "ico", "icns": "icns", "png": "hicolor",
+                "img": "png", "sq": "png_square"}
 
 
 def parse_rect(text):
@@ -96,86 +97,74 @@ def hex_color(text):
     return [int(text[i:i + 2], 16) for i in (0, 2, 4)]
 
 
-def crop_image(matted, args):
-    """Recadrage commun -> (image, zone conservée)."""
+def build_workflow(args, formats):
+    """Options du CLI -> graphe (chaîne standard : charger, détourer,
+    recadrer, enregistrer). Les nombres hors bornes sont ramenés dans les
+    bornes des briques, comme le CLI l'a toujours toléré."""
+    spec = default_registry().get
+    if args.ai:
+        matte = ("matte_ai", {"model": args.ai, "gpu": bool(args.gpu)})
+    elif args.bg:
+        matte = ("matte_color", spec("matte_color").clamp({
+            "color": "auto" if args.bg == "auto" else hex_color(args.bg),
+            "tolerance": args.tol, "erode": args.erode,
+            "feather": args.feather}))
+    else:
+        matte = None
     if args.rect:
-        x0, y0, x1, y1 = parse_rect(args.rect)
-        x0 = max(0, min(x0, matted.width))
-        y0 = max(0, min(y0, matted.height))
-        x1 = max(0, min(x1, matted.width))
-        y1 = max(0, min(y1, matted.height))
-        if x1 <= x0 or y1 <= y0:
-            raise ValueError("rectangle de recadrage vide")
-        return matted.crop((x0, y0, x1, y1)), [x0, y0, x1, y1]
-    if args.crop == "auto":
-        trimmed = trim_transparent(matted, tolerance=args.trim_tol,
-                                   padding=args.pad)
-        w, h = matted.size
-        kept = None
-        if trimmed is not None and trimmed.size != (w, h):
-            kept = [args.pad, args.pad,
-                    args.pad + trimmed.width, args.pad + trimmed.height]
-        return trimmed, kept
-    return matted, None
+        crop = {"mode": "manual", "rect": parse_rect(args.rect)}
+    elif args.crop == "auto":
+        crop = spec("crop").clamp({"mode": "auto", "tolerance": args.trim_tol,
+                                   "padding": args.pad})
+    else:
+        crop = {"mode": "none"}
+    save = {"formats": [SAVE_FORMATS[f] for f in FORMATS if f in formats],
+            "dir": args.out or "", "name": args.name or "{stem}",
+            "size": args.base, "fit": args.fit}
+    return icon_workflow(args.inputs, matte=matte, crop=crop, save=save)
 
 
-def process_one(path, args):
-    """Traite une image -> dictionnaire de résultat."""
-    res = {"input": path, "name": args.name or stem_name(path),
-           "status": "ok", "written": [], "errors": []}
+def convert(args):
+    """Traite toutes les entrées -> liste de résultats (un par image)."""
+    def all_failed(message):
+        return [{"input": p, "name": args.name or stem_name(p),
+                 "status": "error", "written": [], "errors": [message],
+                 "kept_zone": None}
+                for p in args.inputs]
+
+    fmts = {f.strip().lower() for f in args.formats.split(",")}
+    unknown = fmts - set(FORMATS)
+    if unknown:
+        return all_failed(
+            f"ValueError: formats inconnus : {', '.join(sorted(unknown))}")
     try:
-        img = load_image(path)
+        graph = Graph.parse(build_workflow(args, fmts))
+    except GraphError as exc:
+        return all_failed(f"{type(exc).__name__}: {exc}")
 
-        if args.ai:
-            matted = matting.ai_extract(img, args.ai,
-                                        progress_cb=lambda t, phase="run":
-                                        print(t, file=sys.stderr),
-                                        use_gpu=args.gpu)
-        elif args.bg:
-            colour = (matting.detect_bg_color(img) or (255, 255, 255)
-                      if args.bg == "auto" else hex_color(args.bg))
-            matted = matting.remove_solid_background(
-                img, colour, tolerance=args.tol,
-                erode_px=args.erode, feather_px=args.feather)
-        else:
-            matted = img
+    def on_event(event):
+        if event["event"] == "node_progress":
+            print(event["text"], file=sys.stderr)
 
-        trimmed, zone = crop_image(matted, args)
-        res["kept_zone"] = zone
-        if trimmed is None:
-            raise ValueError("recadrage vide")
-
-        out_dir = args.out or os.path.dirname(path) or "."
-        os.makedirs(out_dir, exist_ok=True)
-        name = res["name"]
-        mode = "remplir" if args.fit == "fill" else "ajuster"
-        fmts = {f.strip().lower() for f in args.formats.split(",")}
-        unknown = fmts - set(FORMATS)
-        if unknown:
-            raise ValueError(f"formats inconnus : {', '.join(sorted(unknown))}")
-
-        if "ico" in fmts:
-            res["written"] += exporters.export_ico(
-                trimmed, os.path.join(out_dir, f"{name}.ico"), args.base, mode)
-        if "icns" in fmts:
-            res["written"] += exporters.export_icns(
-                trimmed, os.path.join(out_dir, f"{name}.icns"), args.base, mode)
-        if "png" in fmts:
-            res["written"] += exporters.export_png_set(
-                trimmed, out_dir, name, args.base, mode)
-        if "img" in fmts:
-            p = os.path.join(out_dir, f"{name}.png")
-            trimmed.save(p, format="PNG")
-            res["written"].append(p)
-        if "sq" in fmts:
-            p = os.path.join(out_dir, f"{name}_{args.base}px.png")
-            prepare_base(trimmed, args.base, mode).save(p, format="PNG")
-            res["written"].append(p)
-        res["final_square"] = args.base
-    except Exception as exc:  # une image en échec n'arrête pas les autres
-        res["status"] = "error"
-        res["errors"].append(f"{type(exc).__name__}: {exc}")
-    return res
+    results = []
+    for item in Executor().run(graph, on_event=on_event)["items"]:
+        res = {"input": item["path"], "name": args.name or item["name"],
+               "status": "ok", "written": item["written"], "errors": []}
+        for notice in item["notices"]:
+            if notice["code"] == "ico_sizes_skipped":
+                print(f"{item['path']} : {notice['message']}", file=sys.stderr)
+        crop = item["nodes"].get("crop")
+        if crop is not None:
+            # zone conservée, en pixels de l'image d'origine ; None = entière
+            whole = crop["zone"] is None or (not args.rect and crop["whole"])
+            res["kept_zone"] = None if whole else crop["zone"]
+        if item["status"] == "ok":
+            res["final_square"] = args.base
+        else:   # une image en échec n'arrête pas les autres
+            res["status"] = "error"
+            res["errors"] = [e["error"] for e in item["errors"]]
+        results.append(res)
+    return results
 
 
 def main(argv=None):
@@ -202,7 +191,7 @@ def main(argv=None):
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    results = [process_one(p, args) for p in args.inputs]
+    results = convert(args)
 
     if saved_fd is not None:
         # vider le tampon pendant que fd 1 pointe encore vers stderr :

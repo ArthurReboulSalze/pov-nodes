@@ -79,8 +79,8 @@ to stderr, so stdout stays parseable even during AI extraction.
 }
 ```
 
-`kept_zone` is the crop rectangle kept from the original (pixels); it is
-`null` when the image was used whole.
+`kept_zone` is the crop rectangle `[x0, y0, x1, y1]` kept, in pixels of the
+original image; it is `null` when the image was used whole.
 
 ### Guarantees
 
@@ -88,7 +88,10 @@ to stderr, so stdout stays parseable even during AI extraction.
   mask (PNG only at 256) — Windows honours alpha at all sizes.
 - **Aspect ratio**: images are letterboxed into the icon square, never
   stretched.
-- **No upscaling**: sizes larger than the source are skipped.
+- **`--fit fill`** applies to every icon format, ICO included.
+- **No upscaling in the ICO**: sizes larger than the (cropped) source are
+  skipped, and listed on stderr. With `--fit fill` the shorter side is the
+  limit. ICNS, hicolor and square PNGs always go up to `--base`.
 - One failing input never stops the others; failures land in
   `results[].errors` and drive the exit code.
 
@@ -166,6 +169,65 @@ keeps one server and reports per-item status.
 
 ---
 
+## Workflow graphs (Python API)
+
+The CLI and the server both run on the same engine: a graph of nodes
+described by a JSON document. From Python you can build any chain, branches
+included. (Running a graph file from the CLI or the JSONL server is not
+available yet.)
+
+```json
+{
+  "version": 1,
+  "nodes": {
+    "src":   {"type": "load",     "params": {"paths": ["art/logo.png"]}},
+    "cut":   {"type": "matte_ai", "params": {"model": "ben3"}, "in": "src"},
+    "crop":  {"type": "crop",     "params": {"mode": "auto", "padding": 4}, "in": "cut"},
+    "icon":  {"type": "save",     "params": {"formats": ["ico"], "dir": "out"}, "in": "crop"},
+    "half":  {"type": "resize",   "params": {"percent": 50}, "in": "crop"},
+    "small": {"type": "save",     "params": {"formats": ["png"], "dir": "out", "name": "{stem}-small"}, "in": "half"}
+  }
+}
+```
+
+| node | what it does | main params |
+|---|---|---|
+| `load` | one or several files; the graph runs once per file | `paths` |
+| `resize` | shrink or enlarge | `mode: percent\|max_side\|exact`, `percent`, `max_side`, `width`, `height`, `fit`, `filter` |
+| `matte_color` | remove a solid background | `color: "auto"\|"RRGGBB"\|[r,g,b]`, `tolerance`, `erode`, `feather` |
+| `matte_ai` | AI subject extraction | `model`, `gpu` |
+| `crop` | trim transparent edges, or keep a rectangle | `mode: auto\|manual\|none`, `tolerance`, `padding`, `rect` |
+| `save` | write files | `formats: [ico, icns, hicolor, png, png_square]`, `dir`, `name`, `size`, `fit` |
+
+`default_registry().catalog()` returns every node with its params, types,
+bounds and defaults.
+
+```python
+from ico_tool.executor import Executor
+from ico_tool.graph import Graph, default_registry, validate
+from ico_tool import workflows
+
+report = validate(doc)      # {"ok", "errors": [{code, message, node}], "warnings": […]}
+result = Executor().run(Graph.parse(doc), on_event=print)
+result["items"][0]["written"]
+
+# presets: saved graphs without their input files
+workflows.list_presets()    # built-in: icon, ai-cutout, solid-background, app-icons
+doc = workflows.bind_inputs(workflows.load_preset("ai-cutout"), ["photo.png"])
+workflows.save_preset("my icons", doc, "what it is for")
+```
+
+- **Errors block a run** (missing input, cycle, no `load` or `save`, unknown
+  node or param, value out of bounds); **warnings do not** (auto crop before
+  the cut-out, cut-out after a downscale, two `save` nodes writing the same
+  files…). Each issue has a stable `code`.
+- User presets are JSON files in `%APPDATA%\IcoTool\presets` (Windows) or
+  `~/.config/IcoTool/presets`; set `ICO_TOOL_PRESETS` to use another folder.
+- To add a node, drop a module exposing a `SPEC` in `ico_tool/nodes/`: it
+  shows up in the catalogue on its own.
+
+---
+
 ## Python API (alternative)
 
 For in-process use, import the engine modules directly:
@@ -189,7 +251,10 @@ exporters.export_png_set(trimmed, "out", "photo")
 ## Repo layout
 
 ```
-ico_tool/     Python engine (server, CLI, processing, matting, exporters)
+ico_tool/     Python engine (graph, executor, workflows, server, CLI,
+              processing, matting, exporters)
+  nodes/      one module per node
+  presets/    built-in workflow presets
 ico-tool-rs/  Rust UI (egui/eframe) + ICO writer (DIB 32-bit + AND mask)
 assets/       README media
 Lancer PovIcon.bat / lancer-pov-icon.sh   launchers (repo build or release)

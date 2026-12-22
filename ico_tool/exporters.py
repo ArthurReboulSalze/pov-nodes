@@ -53,15 +53,36 @@ def _dib_entry(img):
     return head + bytes(16) + bytes(xor) + bytes(mask)
 
 
+def ico_sizes(img, base_size=256, mode="ajuster"):
+    """Tailles d'un .ico pour cette image -> (écrites, écartées).
+
+    Pas d'agrandissement : une taille plus grande que la source est écartée
+    (même règle que l'écrivain Rust de l'interface). En « remplir » c'est le
+    petit côté qui compte, puisque c'est lui qui doit couvrir le carré."""
+    limit = min(img.size) if mode == "remplir" else max(img.size)
+    wanted = [s for s in ICO_SIZES if s <= base_size]
+    return ([s for s in wanted if s <= limit],
+            [s for s in wanted if s > limit])
+
+
+def _square(img, size, mode):
+    """Carré d'icône : « ajuster » (bandes transparentes) ou « remplir »
+    (recadrage centré)."""
+    if mode == "remplir":
+        return prepare_base(img, size, "remplir")
+    return _letterbox(img, size)
+
+
 def export_ico(trimmed, path, base_size=256, mode="ajuster"):
-    """Un seul .ico, toutes les tailles <= base_size (max 256), transparence
-    garantie : toutes les entrées sont des DIB 32 bits + masque AND. Le
-    PNG embarqué à 256 (convention Pillow/Microsoft) n'est pas lu par tous
-    les extracteurs — le shell peut alors croire l'icône limitée à 128 px."""
-    sizes = [s for s in ICO_SIZES if s <= base_size]
+    """Un seul .ico, toutes les tailles <= base_size (max 256) et <= à la
+    source, transparence garantie : toutes les entrées sont des DIB 32 bits
+    + masque AND. Le PNG embarqué à 256 (convention Pillow/Microsoft) n'est
+    pas lu par tous les extracteurs — le shell peut alors croire l'icône
+    limitée à 128 px."""
+    sizes, _ = ico_sizes(trimmed, base_size, mode)
     if not sizes:
         raise ValueError("aucune taille valide pour l'ICO")
-    frames = [(s, _dib_entry(_letterbox(trimmed, s))) for s in sizes]
+    frames = [(s, _dib_entry(_square(trimmed, s, mode))) for s in sizes]
     out = io.BytesIO()
     out.write(b"\x00\x00\x01\x00")  # ICONDIR : reserved, type 1
     out.write(struct.pack("<H", len(frames)))

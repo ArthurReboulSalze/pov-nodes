@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "icon",
+  "description": "Windows icon from an image that already has a transparent background: trim the transparent edges, write a .ico.",
+  "nodes": {
+    "load": {"type": "load", "params": {"paths": []}},
+    "crop": {"type": "crop", "params": {"mode": "auto"}, "in": "load"},
+    "save": {"type": "save", "params": {"formats": ["ico"]}, "in": "crop"}
+  }
+}

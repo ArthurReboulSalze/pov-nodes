@@ -7,6 +7,9 @@ __pycache__/
 .venv/
 venv/
 
+# Tests (gardés hors du dépôt public, voir AGENTS.md)
+/tests/
+
 # Sorties de test / travail local
 sortie*/
 *.log

@@ -28,8 +28,18 @@ fn push_i32(v: &mut Vec<u8>, x: i32) {
 
 /// Image rognée -> RGBA d'une taille donnée (LANCZOS, comme ailleurs).
 /// Proportions préservées : l'image tient dans le carré, centrée, le reste
-/// est transparent (une icône ne doit jamais être déformée).
-fn resized(source: &RgbaImage, size: u32) -> RgbaImage {
+/// est transparent (une icône ne doit jamais être déformée). `fill` : elle
+/// couvre le carré et le débord est coupé, centré (mode « remplir »).
+fn resized(source: &RgbaImage, size: u32, fill: bool) -> RgbaImage {
+    if fill {
+        let scale = (size as f32 / source.width() as f32)
+            .max(size as f32 / source.height() as f32);
+        let w = ((source.width() as f32 * scale).round() as u32).max(size);
+        let h = ((source.height() as f32 * scale).round() as u32).max(size);
+        let big = image::imageops::resize(source, w, h, FilterType::Lanczos3);
+        return image::imageops::crop_imm(&big, (w - size) / 2, (h - size) / 2, size, size)
+            .to_image();
+    }
     let scale = (size as f32 / source.width() as f32)
         .min(size as f32 / source.height() as f32);
     let w = ((source.width() as f32 * scale).round() as u32).max(1).min(size);
@@ -96,9 +106,19 @@ fn dib_entry(img: &RgbaImage) -> Vec<u8> {
 /// Écrit un .ico multi-tailles. Les tailles > 256 sont ignorées (limite du
 /// format) ainsi que les tailles supérieures à la source (pas
 /// d'agrandissement). Toutes les entrées sont des DIB 32 bits : alpha
-/// universellement respecté, y compris à 256 px.
-pub fn write_ico(path: &Path, source: &RgbaImage, sizes: &[u32]) -> io::Result<()> {
-    let max_side = source.width().max(source.height());
+/// universellement respecté, y compris à 256 px. En `fill`, c'est le petit
+/// côté de la source qui limite, puisqu'il doit couvrir le carré.
+pub fn write_ico(
+    path: &Path,
+    source: &RgbaImage,
+    sizes: &[u32],
+    fill: bool,
+) -> io::Result<()> {
+    let max_side = if fill {
+        source.width().min(source.height())
+    } else {
+        source.width().max(source.height())
+    };
     let mut sizes: Vec<u32> = sizes
         .iter()
         .copied()
@@ -113,7 +133,7 @@ pub fn write_ico(path: &Path, source: &RgbaImage, sizes: &[u32]) -> io::Result<(
     // frames : (largeur, données)
     let mut frames: Vec<(u32, Vec<u8>)> = Vec::with_capacity(sizes.len());
     for &s in &sizes {
-        let img = resized(source, s);
+        let img = resized(source, s, fill);
         frames.push((s, dib_entry(&img)));
     }
 
@@ -195,7 +215,7 @@ mod tests {
         let dir = std::env::temp_dir().join("ico_tool_test_ico");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test.ico");
-        write_ico(&path, &synth(), &[16, 32, 48, 256]).unwrap();
+        write_ico(&path, &synth(), &[16, 32, 48, 256], false).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let entries = parse_ico(&bytes);
         // 256 est ignoré : pas d'agrandissement au-delà de la source 64×64
@@ -247,7 +267,7 @@ mod tests {
         let dir = std::env::temp_dir().join("ico_tool_test_ico");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test2.ico");
-        write_ico(&path, &synth(), &[16, 512]).unwrap();
+        write_ico(&path, &synth(), &[16, 512], false).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let entries = parse_ico(&bytes);
         let ws: Vec<u32> = entries.iter().map(|e| e.0).collect();
@@ -259,7 +279,7 @@ mod tests {
         let dir = std::env::temp_dir().join("ico_tool_test_ico");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test3.ico");
-        write_ico(&path, &synth256(), &[256]).unwrap();
+        write_ico(&path, &synth256(), &[256], false).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let entries = parse_ico(&bytes);
         assert_eq!(entries.len(), 1);
@@ -281,7 +301,7 @@ mod tests {
                 img.put_pixel(x, y, Rgba([30, 160, 220, 255]));
             }
         }
-        let fitted = resized(&img, 32);
+        let fitted = resized(&img, 32, false);
         assert_eq!((fitted.width(), fitted.height()), (32, 32));
         for y in 0..32 {
             let row_opaque = (8..24).contains(&y);
@@ -298,7 +318,7 @@ mod tests {
         let dir = std::env::temp_dir().join("ico_tool_test_ico");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test_ratio.ico");
-        write_ico(&path, &img, &[32]).unwrap();
+        write_ico(&path, &img, &[32], false).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         let entries = parse_ico(&bytes);
         assert_eq!(entries.len(), 1);
@@ -308,5 +328,23 @@ mod tests {
         let bi_h = i32::from_le_bytes(bytes[off + 8..off + 12].try_into().unwrap());
         assert_eq!(bi_w, 32);
         assert_eq!(bi_h, 64);
+    }
+
+    #[test]
+    fn fill_covers_the_square_and_never_upscales() {
+        // source 100×50 opaque : en « remplir », aucun pixel transparent, et
+        // la limite sans agrandissement est le petit côté (50)
+        let img = RgbaImage::from_pixel(100, 50, Rgba([30, 160, 220, 255]));
+        let filled = resized(&img, 32, true);
+        assert_eq!((filled.width(), filled.height()), (32, 32));
+        assert!(filled.pixels().all(|p| p.0[3] == 255));
+
+        let dir = std::env::temp_dir().join("ico_tool_test_ico");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test_fill.ico");
+        write_ico(&path, &img, &[16, 32, 48, 64], true).unwrap();
+        let entries = parse_ico(&std::fs::read(&path).unwrap());
+        let ws: Vec<u32> = entries.iter().map(|e| e.0).collect();
+        assert_eq!(ws, vec![16, 32, 48]);
     }
 }

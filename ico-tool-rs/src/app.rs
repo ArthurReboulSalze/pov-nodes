@@ -480,6 +480,7 @@ impl IcoToolApp {
                 }
                 "batch_item" => {
                     let ico_sizes = self.ico_sizes();
+                    let fill = self.params.fit == "remplir";
                     let path = v
                         .get("path")
                         .and_then(|p| p.as_str())
@@ -516,6 +517,7 @@ impl IcoToolApp {
                                         &ico_path,
                                         &trimmed,
                                         &ico_sizes,
+                                        fill,
                                     ) {
                                         Ok(()) => {
                                             item.status =
@@ -685,6 +687,7 @@ impl IcoToolApp {
                             &dest.join(format!("{name}.ico")),
                             t,
                             &self.ico_sizes(),
+                            self.params.fit == "remplir",
                         )
                         .map_err(|e| e.to_string())
                     }) {

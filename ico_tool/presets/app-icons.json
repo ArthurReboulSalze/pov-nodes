@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "app-icons",
+  "description": "App icons for every desktop platform from one transparent image: Windows .ico, macOS .icns and the Linux hicolor set, up to 512 px.",
+  "nodes": {
+    "load": {"type": "load", "params": {"paths": []}},
+    "crop": {"type": "crop", "params": {"mode": "auto"}, "in": "load"},
+    "save": {"type": "save", "params": {"formats": ["ico", "icns", "hicolor"], "size": 512}, "in": "crop"}
+  }
+}
