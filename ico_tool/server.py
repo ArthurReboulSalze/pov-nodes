@@ -11,6 +11,16 @@ Opérations :
   ai      {model}                      -> (thread) events de progression
   export  {dir, name, formats, ...}    -> fichiers écrits + trimmed_png_b64
   batch   {paths, params, dest, ...}   -> (thread) événements batch_item/batch_done
+
+Opérations sur les workflows (graphes de briques, voir api.py) :
+  nodes                                -> catalogue des briques
+  validate {workflow, ...}             -> errors + warnings
+  run      {workflow, ...}             -> (thread) événements puis run_done
+  preview  {workflow, node, ...}       -> png_b64 d'une brique
+  presets, preset, preset_save, preset_delete
+
+Un champ « id » dans une requête est recopié dans sa réponse et, pour run et
+preview, dans ses événements.
 """
 
 import base64
@@ -22,9 +32,9 @@ import threading
 
 from PIL import Image
 
-from . import matting
-from .executor import Executor, NodeFailure, NodeResult
-from .graph import Graph, default_registry
+from . import api, matting
+from .executor import Cancelled, Executor, NodeFailure, NodeResult
+from .graph import Graph, GraphError, default_registry
 from .processing import load_image, prepare_base, stem_name
 from .workflows import icon_workflow
 
@@ -34,8 +44,14 @@ Image.MAX_IMAGE_PIXELS = None
 # (événements IA / batch) : sérialisation obligatoire
 _SEND_LOCK = threading.Lock()
 
+# « id » de la requête traitée par le thread courant (absent = rien à recopier)
+_REQUEST = threading.local()
+
 
 def _send(obj):
+    request_id = getattr(_REQUEST, "id", None)
+    if request_id is not None:
+        obj = dict(obj, id=request_id)
     with _SEND_LOCK:
         sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
         sys.stdout.flush()
@@ -102,8 +118,8 @@ class ItemFailed(Exception):
 
 
 def _describe(exc):
-    if isinstance(exc, ItemFailed):
-        return str(exc)
+    if isinstance(exc, (ItemFailed, NodeFailure)):
+        return str(exc)     # déjà sous la forme « Type: message »
     return f"{type(exc).__name__}: {exc}"
 
 
@@ -119,6 +135,10 @@ class Engine:
         self.ai_queue = []
         self._ai_lock = threading.Lock()
         self.batch_cancel = threading.Event()
+        # workflows : cache à part, « open » ne le vide pas
+        self.graph_executor = Executor()
+        self.graph_cancel = threading.Event()
+        self.graph_thread = None
 
     # ------------------------------------------------------------- pipeline
 
@@ -321,8 +341,10 @@ class Engine:
         _send({"ok": True, "started": True, "total": total})
 
     def op_cancel(self, msg):
-        """Demande l'arrêt de la file : effectif entre deux images."""
+        """Demande l'arrêt de la file (effectif entre deux images) et du
+        workflow en cours (effectif entre deux briques)."""
         self.batch_cancel.set()
+        self.graph_cancel.set()
         _send({"ok": True, "cancelled": True})
 
     def op_flush_ai(self, msg):
@@ -334,6 +356,116 @@ class Engine:
             _send(ev)
         if not events:
             _send({"ok": True, "events": 0})
+
+    # ------------------------------------------------------------- workflows
+
+    @staticmethod
+    def _workflow(msg):
+        return api.resolve(msg.get("workflow"), msg.get("files"),
+                           msg.get("source"), msg.get("set"),
+                           msg.get("output_dir"))
+
+    def _in_background(self, work):
+        """Lance `work` dans un thread, un seul à la fois."""
+        if self.graph_thread is not None and self.graph_thread.is_alive():
+            raise ValueError("un workflow est déjà en cours (« cancel » pour "
+                             "l'arrêter)")
+        self.graph_cancel = cancel = threading.Event()
+        request_id = getattr(_REQUEST, "id", None)
+        started = threading.Event()
+
+        def target():
+            _REQUEST.id = request_id
+            started.wait()      # la réponse « started » part en premier
+            work(cancel)
+
+        self.graph_thread = threading.Thread(target=target, daemon=True)
+        self.graph_thread.start()
+        try:
+            _send({"ok": True, "started": True})
+        finally:
+            started.set()
+
+    def op_nodes(self, msg):
+        _send(api.nodes())
+
+    def op_validate(self, msg):
+        report = api.check(self._workflow(msg))
+        # « ok » dit que la requête a été traitée, « valid » que le graphe
+        # peut être exécuté
+        _send({"ok": True, "valid": report["ok"], "errors": report["errors"],
+               "warnings": report["warnings"]})
+
+    def op_run(self, msg):
+        doc = self._workflow(msg)
+        report = api.check(doc)
+        if not report["ok"]:
+            _send({"ok": False, "error": "graphe refusé",
+                   "errors": report["errors"], "warnings": report["warnings"]})
+            return
+
+        def work(cancel):
+            try:
+                result = api.run(doc, self.graph_executor, on_event=_send,
+                                 cancel=cancel)
+            except Exception as exc:
+                result = api.failure(exc)
+            _send({"event": "run_done", "report": result})
+
+        self._in_background(work)
+
+    def op_preview(self, msg):
+        doc = self._workflow(msg)
+        node, allow_slow = msg.get("node"), bool(msg.get("allow_slow", False))
+
+        def compute(cancel=None):
+            img, meta = api.preview(
+                doc, node, self.graph_executor, allow_slow,
+                on_event=_send if allow_slow else None, cancel=cancel)
+            png = None if img is None else _png_b64(api.render(
+                img, msg.get("max_side"),
+                msg.get("background", "transparent")))
+            return dict(meta, png_b64=png)
+
+        if not allow_slow:      # rapide : réponse directe
+            _send(dict(compute(), ok=True))
+            return
+
+        def work(cancel):
+            try:
+                _send(dict(compute(cancel), event="preview_done"))
+            except Cancelled:
+                _send({"event": "preview_error", "cancelled": True,
+                       "error": "arrêté"})
+            except Exception as exc:
+                _send({"event": "preview_error", "cancelled": False,
+                       "node": getattr(exc, "node_id", None),
+                       "error": _describe(exc)})
+
+        self._in_background(work)
+
+    def op_presets(self, msg):
+        _send(api.presets())
+
+    def op_preset(self, msg):
+        _send(api.preset(msg.get("name")))
+
+    def op_preset_save(self, msg):
+        _send(api.preset_save(msg.get("name"),
+                              api.load_workflow(msg.get("workflow")),
+                              msg.get("description"),
+                              bool(msg.get("overwrite", False))))
+
+    def op_preset_delete(self, msg):
+        _send(api.preset_delete(msg.get("name")))
+
+    def op_ping(self, msg):
+        _send({"ok": True, "pong": True})
+
+
+OPS = ("open", "params", "ai", "export", "batch", "flush_ai", "cancel", "ping",
+       "nodes", "validate", "run", "preview", "presets", "preset",
+       "preset_save", "preset_delete")
 
 
 def main():
@@ -350,27 +482,17 @@ def main():
         line = line.strip()
         if not line:
             continue
+        _REQUEST.id = None
         try:
             msg = json.loads(line)
             op = msg.get("op")
-            if op == "open":
-                engine.op_open(msg)
-            elif op == "params":
-                engine.op_params(msg)
-            elif op == "ai":
-                engine.op_ai(msg)
-            elif op == "export":
-                engine.op_export(msg)
-            elif op == "batch":
-                engine.op_batch(msg)
-            elif op == "flush_ai":
-                engine.op_flush_ai(msg)
-            elif op == "cancel":
-                engine.op_cancel(msg)
-            elif op == "ping":
-                _send({"ok": True, "pong": True})
+            _REQUEST.id = msg.get("id")
+            if op in OPS:
+                getattr(engine, f"op_{op}")(msg)
             else:
                 _send({"ok": False, "error": f"opération inconnue : {op!r}"})
+        except GraphError as exc:
+            _send(api.failure(exc))
         except Exception as exc:
             _send({"ok": False, "error": _describe(exc)})
 

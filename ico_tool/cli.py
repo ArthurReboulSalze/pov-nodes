@@ -8,15 +8,19 @@ Exemples :
     python -m ico_tool.cli image.png
     python -m ico_tool.cli img1.png img2.png -f ico,img -o sortie/
     python -m ico_tool.cli *.png --ai ben3 -f ico --base 512 --json
+
+Workflows (graphes de briques, voir `cli_graph`) :
+    python -m ico_tool.cli nodes | validate | run | preview | presets
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import sys
 
-from . import matting
+from . import api, matting
 from .executor import Executor
 from .graph import Graph, GraphError, default_registry
 from .processing import stem_name
@@ -27,6 +31,34 @@ FORMATS = ("ico", "icns", "png", "img", "sq")
 # formats du CLI -> formats de la brique Enregistrer
 SAVE_FORMATS = {"ico": "ico", "icns": "icns", "png": "hicolor",
                 "img": "png", "sq": "png_square"}
+
+
+def utf8_output():
+    """Sortie en UTF-8 même redirigée : sous Windows un tuyau est en cp1252
+    par défaut, ce qui casse le JSON accentué et fait échouer « ✓ »."""
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(AttributeError, ValueError, OSError):
+            stream.reconfigure(encoding="utf-8")
+
+
+@contextlib.contextmanager
+def native_output_to_stderr():
+    """onnxruntime écrit sa bannière d'erreur (DirectML) sur la sortie
+    standard, au niveau du descripteur C : on la redirige vers stderr le
+    temps d'une extraction, puis on restaure avant d'imprimer le rapport
+    (sinon --json n'est plus parsable)."""
+    matting.shield_stdout()
+    saved_fd = os.dup(1)
+    os.dup2(2, 1)
+    try:
+        yield
+    finally:
+        # vider le tampon pendant que fd 1 pointe encore vers stderr :
+        # sinon la bannière (bufferisée) serait relâchée sur le vrai
+        # stdout après la restauration
+        sys.stdout.flush()
+        os.dup2(saved_fd, 1)
+        os.close(saved_fd)
 
 
 def parse_rect(text):
@@ -42,6 +74,9 @@ def build_parser():
         description="Convert PNG images into icons (ICO / ICNS / Linux sets / "
                     "full-res and square PNGs), with optional background "
                     "removal. Runs fully locally.",
+        epilog="Workflow commands: nodes, validate, run, preview, presets "
+               "(add --help to each). To convert a file bearing one of these "
+               "names, write ./run",
     )
     ap.add_argument("inputs", nargs="+", help="input image path(s)")
     ap.add_argument("-o", "--out", metavar="DIR",
@@ -168,16 +203,14 @@ def convert(args):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    utf8_output()
+    if argv and argv[0] in ("nodes", "validate", "run", "preview", "presets"):
+        from . import cli_graph
+
+        return cli_graph.main(argv)
     args = build_parser().parse_args(argv)
-    saved_fd = None
-    if args.ai:
-        # onnxruntime écrit sa bannière d'erreur (DirectML) sur la sortie
-        # standard, au niveau du descripteur C : on la redirige vers stderr
-        # pendant l'extraction, puis on restaure avant d'imprimer le
-        # rapport (sinon --json n'est plus parsable).
-        matting.shield_stdout()
-        saved_fd = os.dup(1)
-        os.dup2(2, 1)
+    args.inputs = api.expand_paths(args.inputs)
 
     if args.name and len(args.inputs) > 1:
         print("--name only applies to a single input", file=sys.stderr)
@@ -191,15 +224,8 @@ def main(argv=None):
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    results = convert(args)
-
-    if saved_fd is not None:
-        # vider le tampon pendant que fd 1 pointe encore vers stderr :
-        # sinon la bannière (bufferisée) serait relâchée sur le vrai
-        # stdout après la restauration
-        sys.stdout.flush()
-        os.dup2(saved_fd, 1)
-        os.close(saved_fd)
+    with native_output_to_stderr() if args.ai else contextlib.nullcontext():
+        results = convert(args)
 
     if args.json:
         ok = sum(1 for r in results if r["status"] == "ok")

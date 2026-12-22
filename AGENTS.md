@@ -1,15 +1,19 @@
 # AGENTS.md — Pov'Icon for agents and scripts
 
 Everything a script or AI agent needs to drive Pov'Icon without the GUI.
-Two integrations are available:
+Three integrations are available, all on the same engine:
 
 1. **CLI** — `python -m ico_tool.cli` : one-shot conversions, batch of
-   inputs, machine-readable `--json` report. **Start here.**
-2. **JSONL engine** — `python -m ico_tool.server` : a long-lived stdio
+   inputs, workflows (graphs of nodes), machine-readable `--json` report.
+   **Start here** from a script or a shell.
+2. **MCP server** — `python -m ico_tool.mcp_server` : the workflows as tools
+   for Claude and other MCP clients, with image previews the agent can look
+   at. **Start here** from an AI assistant.
+3. **JSONL engine** — `python -m ico_tool.server` : a long-lived stdio
    server with the same operations the GUI uses (live preview loop, AI
-   extraction events, cancellable batch).
+   extraction events, cancellable batch), plus the workflows.
 
-Both run fully locally. Nothing is uploaded anywhere; AI models only
+All run fully locally. Nothing is uploaded anywhere; AI models only
 download their weights once to the user cache (`~/.rembg`).
 
 ---
@@ -59,7 +63,8 @@ usage: python -m ico_tool.cli INPUT [INPUT...] [options]
 ### `--json` report
 
 stdout is a single JSON document; notices, progress and library banners go
-to stderr, so stdout stays parseable even during AI extraction.
+to stderr, so stdout stays parseable even during AI extraction. Output is
+always UTF-8, redirected or not.
 
 ```json
 {
@@ -85,7 +90,7 @@ original image; it is `null` when the image was used whole.
 ### Guarantees
 
 - **Transparency**: every ICO size is written as a 32-bit DIB entry + AND
-  mask (PNG only at 256) — Windows honours alpha at all sizes.
+  mask, 256 included — Windows honours alpha at all sizes.
 - **Aspect ratio**: images are letterboxed into the icon square, never
   stretched.
 - **`--fit fill`** applies to every icon format, ICO included.
@@ -101,12 +106,15 @@ original image; it is `null` when the image was used whole.
 # cut out the subject with AI and emit one .ico per image (parallel-safe)
 python -m ico_tool.cli "art/*.png" --ai ben3 -f ico -o out/ --json > report.json
 
-# only report what would be written? no dry-run flag: use -f img to a
-# scratch directory if you need to inspect full-res output first
+# check a cut-out before writing icons (see "Workflows" below)
+python -m ico_tool.cli preview ai-cutout photo.png -o check.png --background checker
 
 # squares for a web/app manifest
 python -m ico_tool.cli logo.png -f sq --base 512 -o site/icons/
 ```
+
+Wildcards are expanded by the CLI itself, so they also work where the shell
+does not do it (Windows).
 
 Parse the report with your language of choice, e.g. jq:
 
@@ -130,8 +138,18 @@ yourself, set `PYTHONIOENCODING=utf-8` and read stdout tolerantly.
 | `ai` | `model` | `{"ok":true,"started":true}` then events: `ai_progress {phase:"download"\|"run"}` → `ai_done` / `ai_error {error}` |
 | `export` | `dest`, `name`, `formats:[ico,icns,png,png_img,png_sq]`, same params as `params` | `{"ok":true,"written":N,"messages":[…],"trimmed_png_b64"?}` (`trimmed_png_b64` only when `"ico"` in formats — the ico itself is written by the Rust UI) |
 | `batch` | `paths:[…]`, `dest`, `formats`, same params | `{"ok":true,"started":true,"total":N}` then `batch_item {index,path,name,status:"ok"\|"error",…}` × N then `batch_done {ok,failed,cancelled}` |
-| `cancel` | — | `{"ok":true,"cancelled":true}` ; the running batch stops **between images**, `batch_done.cancelled:true` |
+| `cancel` | — | `{"ok":true,"cancelled":true}` ; the running batch stops **between images** (`batch_done.cancelled:true`), the running workflow **between nodes** |
 | `flush_ai` | — | drains queued AI events (if you poll instead of streaming) |
+| `nodes` | — | `{"ok":true,"nodes":[…]}` |
+| `validate` | `workflow` + *common* | `{"ok":true,"valid":bool,"errors":[…],"warnings":[…]}` |
+| `run` | `workflow` + *common* | `{"ok":true,"started":true}`, then `item_start`, `node_start`, `node_progress`, `node_done`, `node_error`, `item_done`, and last `run_done {report}` |
+| `preview` | `workflow` + *common*, `node`, `max_side`, `background:"transparent"\|"checker"`, `allow_slow` | `{"ok":true,"node","size","info","pending","png_b64"}` ; `pending:true` and `png_b64:null` when an AI cut-out would be needed. With `allow_slow:true` it is computed: `{"started":true}`, then `preview_done` or `preview_error` |
+| `presets` / `preset` / `preset_save` / `preset_delete` | — / `name` / `name`, `workflow`, `description`, `overwrite` / `name` | see "Workflows" |
+
+*common* = the optional fields `files`, `source`, `set`, `output_dir` (see
+"Workflows"). One `run` or slow `preview` at a time. Add an `id` to any
+request to get it back in the response, and in the events of `run` and
+`preview`.
 
 Events can arrive interleaved with responses; the server serialises writes
 with a lock. Unknown ops return `{"ok":false,"error":…}`.
@@ -169,12 +187,11 @@ keeps one server and reports per-item status.
 
 ---
 
-## Workflow graphs (Python API)
+## Workflows
 
-The CLI and the server both run on the same engine: a graph of nodes
-described by a JSON document. From Python you can build any chain, branches
-included. (Running a graph file from the CLI or the JSONL server is not
-available yet.)
+A workflow is a graph of nodes described by a JSON document: any chain,
+branches included. Everywhere, `WORKFLOW` is a preset name, the path of a
+`.json` file, or the graph itself (`-` = stdin in the CLI).
 
 ```json
 {
@@ -199,28 +216,79 @@ available yet.)
 | `crop` | trim transparent edges, or keep a rectangle | `mode: auto\|manual\|none`, `tolerance`, `padding`, `rect` |
 | `save` | write files | `formats: [ico, icns, hicolor, png, png_square]`, `dir`, `name`, `size`, `fit` |
 
-`default_registry().catalog()` returns every node with its params, types,
-bounds and defaults.
+Relative paths are resolved from the current directory (the MCP server only
+accepts absolute ones).
+
+### From the CLI
+
+```sh
+python -m ico_tool.cli nodes --json              # catalogue: params, types, bounds, defaults
+python -m ico_tool.cli presets                   # list ; show|save|delete NAME
+python -m ico_tool.cli validate graph.json art/*.png --json
+python -m ico_tool.cli preview ai-cutout photo.png --node matte -o check.png --background checker
+python -m ico_tool.cli run ai-cutout art/*.png -o out/ --set crop.padding=8 --json
+python -m ico_tool.cli presets show ai-cutout > mine.json     # a starting point to edit
+python -m ico_tool.cli presets save "my icons" mine.json --description "what it is for"
+```
+
+- Files go to the `load` node (`--source NODE` if there are several), `-o`
+  sets the folder of every `save` node, `--set NODE.PARAM=VALUE` overrides
+  one param (repeatable).
+- `run --json` prints `{"ok", "ok_count", "failed_count", "items": [{"path",
+  "status", "written", "errors": [{"node", "error"}], "notices", "nodes"}],
+  "warnings"}`; a refused graph gives `"invalid": true` and `errors`.
+- Exit codes: 0 all done, 1 at least one image failed, 2 graph refused or
+  bad arguments.
+
+### From an MCP client
+
+Stdio server, no extra dependency. It needs `PYTHONPATH` to point at the
+folder that contains `ico_tool`:
+
+```json
+{
+  "mcpServers": {
+    "pov-icon": {
+      "command": "python",
+      "args": ["-m", "ico_tool.mcp_server"],
+      "env": {"PYTHONPATH": "C:/path/to/pov-icon"}
+    }
+  }
+}
+```
+
+| tool | what it does |
+|---|---|
+| `list_nodes`, `list_presets`, `get_preset` | what is available |
+| `validate_workflow` | errors and warnings, nothing is run |
+| `preview_workflow` | returns the image of one node, writes nothing |
+| `run_workflow` | writes the files, returns their paths |
+| `save_preset`, `delete_preset` | user presets; replacing one needs `overwrite: true` |
+
+Protocol versions 2026-07-28 (stateless) and 2024-11-05 to 2025-11-25
+(`initialize`) are both supported. Progress and cancellation (between nodes)
+work. An AI cut-out done for a preview is reused by the run.
+
+### From Python
 
 ```python
-from ico_tool.executor import Executor
-from ico_tool.graph import Graph, default_registry, validate
-from ico_tool import workflows
+from ico_tool import api
 
-report = validate(doc)      # {"ok", "errors": [{code, message, node}], "warnings": […]}
-result = Executor().run(Graph.parse(doc), on_event=print)
-result["items"][0]["written"]
-
-# presets: saved graphs without their input files
-workflows.list_presets()    # built-in: icon, ai-cutout, solid-background, app-icons
-doc = workflows.bind_inputs(workflows.load_preset("ai-cutout"), ["photo.png"])
-workflows.save_preset("my icons", doc, "what it is for")
+doc = api.resolve("ai-cutout", ["photo.png"], settings={"crop.padding": 8})
+api.check(doc)              # {"ok", "errors": [{code, message, node}], "warnings": […]}
+image, info = api.preview(doc, "matte")
+report = api.run(doc, on_event=print)
 ```
+
+### Rules
 
 - **Errors block a run** (missing input, cycle, no `load` or `save`, unknown
   node or param, value out of bounds); **warnings do not** (auto crop before
   the cut-out, cut-out after a downscale, two `save` nodes writing the same
   files…). Each issue has a stable `code`.
+- Presets are saved graphs without their input files. Built-in: `icon`,
+  `ai-cutout`, `solid-background`, `app-icons`. A user preset hides the
+  built-in one of the same name.
 - User presets are JSON files in `%APPDATA%\IcoTool\presets` (Windows) or
   `~/.config/IcoTool/presets`; set `ICO_TOOL_PRESETS` to use another folder.
 - To add a node, drop a module exposing a `SPEC` in `ico_tool/nodes/`: it
@@ -251,8 +319,9 @@ exporters.export_png_set(trimmed, "out", "photo")
 ## Repo layout
 
 ```
-ico_tool/     Python engine (graph, executor, workflows, server, CLI,
-              processing, matting, exporters)
+ico_tool/     Python engine (graph, executor, workflows, processing, matting,
+              exporters) and its entry points (cli, server, mcp_server),
+              which share api.py
   nodes/      one module per node
   presets/    built-in workflow presets
 ico-tool-rs/  Rust UI (egui/eframe) + ICO writer (DIB 32-bit + AND mask)

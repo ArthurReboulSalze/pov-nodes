@@ -10,8 +10,9 @@
 ![license](https://img.shields.io/badge/license-MIT-green)
 
 > **🤖 Agent or script? → [AGENTS.md](AGENTS.md)** — full documentation of
-> the CLI (`python -m ico_tool.cli`, JSON report) and the JSONL engine:
-> flags, protocol, guarantees, recipes.
+> the CLI (`python -m ico_tool.cli`, JSON report), the MCP server
+> (`python -m ico_tool.mcp_server`) and the JSONL engine: workflows, flags,
+> protocol, guarantees, recipes.
 
 **Pov'Icon** turns your PNGs into clean icons: **Windows ICO** (transparency
 guaranteed at every size), **macOS ICNS**, **Linux hicolor sets**, plus

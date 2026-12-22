@@ -56,12 +56,21 @@ def icon_workflow(paths=(), matte=None, crop=None, save=None, resize=None):
 def source_ids(doc, registry=None):
     """Identifiants des briques Charger d'un document."""
     registry = registry or default_registry()
+    nodes = doc.get("nodes") if isinstance(doc, dict) else None
     out = []
-    for node_id, node in (doc.get("nodes") or {}).items():
+    for node_id, node in (nodes if isinstance(nodes, dict) else {}).items():
         type_ = node.get("type") if isinstance(node, dict) else None
         if type_ in registry and "source" in registry.get(type_).tags:
             out.append(node_id)
     return out
+
+
+def node_params(doc, node_id):
+    """Dictionnaire « params » d'une brique du document, créé au besoin."""
+    params = doc["nodes"][node_id].setdefault("params", {})
+    if not isinstance(params, dict):
+        raise ValueError(f"« {node_id} » : « params » doit être un objet")
+    return params
 
 
 def supported(paths):
@@ -88,7 +97,7 @@ def bind_inputs(doc, paths, node=None, registry=None):
     elif node not in ids:
         raise ValueError(f"« {node} » n'est pas une brique Charger")
     out = copy.deepcopy(doc)
-    out["nodes"][node].setdefault("params", {})["paths"] = list(paths)
+    node_params(out, node)["paths"] = list(paths)
     return out
 
 
@@ -167,7 +176,7 @@ def save_preset(name, doc, description=None, keep_inputs=False):
     out = copy.deepcopy(doc)
     if not keep_inputs:
         for node_id in source_ids(out):
-            out["nodes"][node_id].setdefault("params", {})["paths"] = []
+            node_params(out, node_id)["paths"] = []
     graph, issues = analyse(out)
     blocking = [i for i in issues if i["level"] == "error"
                 and i["code"] not in RUN_ONLY]
