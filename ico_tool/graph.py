@@ -89,6 +89,9 @@ class Param:
     auto: bool = False            # color : « auto » accepté
     extensions: tuple = ()        # paths : extensions prises en charge
     affects_output: bool = True   # False : ne change pas le résultat (ex. GPU)
+    # (autre paramètre, valeurs) : n'agit que dans ces cas. Indicatif — sert à
+    # masquer le réglage dans l'interface, jamais à refuser une valeur
+    when: tuple = None
 
     def _range(self, v):
         if self.min is not None and v < self.min or \
@@ -195,6 +198,8 @@ class Param:
             out["auto"] = True
         if self.extensions:
             out["extensions"] = list(self.extensions)
+        if self.when:
+            out["when"] = {self.when[0]: list(self.when[1])}
         return out
 
 

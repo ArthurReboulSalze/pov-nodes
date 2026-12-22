@@ -147,14 +147,13 @@ class _Run:
     """État d'un passage dans le graphe pour un fichier source donné."""
 
     def __init__(self, executor, graph, binding, on_event=None, cancel=None,
-                 allow_slow=True, inject=None, index=None):
+                 allow_slow=True, index=None):
         self.ex = executor
         self.graph = graph
         self.binding = binding          # brique source -> fichier
         self.on_event = on_event
         self.cancel = cancel
         self.allow_slow = allow_slow
-        self.inject = inject or {}      # brique -> (jeton, NodeResult)
         self.index = index
         self.written = []
         self.seen = {}                  # brique -> NodeResult (ce passage)
@@ -189,21 +188,18 @@ class _Run:
         if nid in self._keys:
             return self._keys[nid]
         node = self.graph.nodes[nid]
-        if nid in self.inject:
-            key = f"inject:{nid}:{self.inject[nid][0]}"
-        else:
-            spec = node.spec
-            params = self.params(node)
-            relevant = {p.name: params[p.name] for p in spec.params
-                        if p.affects_output}
-            token = spec.cache_token(params) if spec.cache_token else None
-            parts = [spec.type,
-                     json.dumps(relevant, sort_keys=True, ensure_ascii=False),
-                     repr(token)]
-            for port in sorted(node.inputs):
-                src, src_port = node.inputs[port]
-                parts.append(f"{port}={self.key(src)}.{src_port}")
-            key = hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()
+        spec = node.spec
+        params = self.params(node)
+        relevant = {p.name: params[p.name] for p in spec.params
+                    if p.affects_output}
+        token = spec.cache_token(params) if spec.cache_token else None
+        parts = [spec.type,
+                 json.dumps(relevant, sort_keys=True, ensure_ascii=False),
+                 repr(token)]
+        for port in sorted(node.inputs):
+            src, src_port = node.inputs[port]
+            parts.append(f"{port}={self.key(src)}.{src_port}")
+        key = hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()
         self._keys[nid] = key
         return key
 
@@ -225,9 +221,6 @@ class _Run:
     def result(self, nid):
         """Résultat d'une brique (cache, sinon calcul), ou None."""
         node = self.graph.nodes[nid]
-        if nid in self.inject:
-            self.seen[nid] = self.inject[nid][1]
-            return self.seen[nid]
         key = self.key(nid)
         hit = self.ex.cache.get(key)
         if hit is not None:
@@ -284,25 +277,27 @@ class Executor:
         return {root: item for root in graph.roots_of(node_id)}
 
     def evaluate(self, graph, node_id, *, item=None, allow_slow=True,
-                 on_event=None, cancel=None, inject=None):
+                 on_event=None, cancel=None):
         """Résultat (`NodeResult`) d'une brique, pour un aperçu.
 
         item       : fichier source à utiliser (défaut : le premier)
         allow_slow : False = ne lance aucun calcul long ; rend None si une
                      brique longue en amont n'est pas déjà en cache
-        inject     : {brique: (jeton, NodeResult)} — résultat imposé à une
-                     brique, par exemple une image déjà ouverte en mémoire
 
         Lève NodeFailure si une brique échoue, Cancelled sur arrêt."""
         if graph.nodes[node_id].spec.side_effect:
             raise ValueError("une brique d'écriture n'a pas d'aperçu : "
                              "utiliser run()")
         run = _Run(self, graph, self._binding(graph, node_id, item),
-                   on_event, cancel, allow_slow, inject)
+                   on_event, cancel, allow_slow)
         return run.result(node_id)
 
-    def run(self, graph, *, on_event=None, cancel=None, inject=None):
+    def run(self, graph, *, on_event=None, cancel=None, keep=()):
         """Exécution complète -> rapport.
+
+        keep : fichiers dont les résultats restent en cache, ceux que
+        montrent les aperçus (l'extraction IA faite ici n'est alors pas à
+        refaire pour les afficher).
 
         {"ok", "cancelled", "ok_count", "failed_count",
          "items": [{"index", "source", "path", "name", "status",
@@ -325,7 +320,7 @@ class Executor:
                 cancelled = True
                 break
             item = self._run_item(graph, source_id, path, targets, index,
-                                  len(plan), on_event, cancel, inject)
+                                  len(plan), on_event, cancel, keep=path in keep)
             items.append(item)
             if item["status"] == "cancelled":
                 cancelled = True
@@ -336,9 +331,9 @@ class Executor:
                 "ok_count": ok, "failed_count": failed, "items": items}
 
     def _run_item(self, graph, source_id, path, targets, index, total,
-                  on_event, cancel, inject):
+                  on_event, cancel, keep=False):
         run = _Run(self, graph, {source_id: path}, on_event, cancel,
-                   True, inject, index)
+                   True, index)
         run.emit({"event": "item_start", "total": total, "path": path,
                   "source": source_id})
         status, errors = "ok", []
@@ -358,7 +353,8 @@ class Executor:
                 "nodes": {nid: r.info for nid, r in run.seen.items()}}
         # ce que ce fichier a ajouté ne resservira pas ; le reste du cache
         # (aperçu, extraction IA d'un autre thread) n'est pas touché
-        self.cache.discard(run.added)
+        if not keep:
+            self.cache.discard(run.added)
         run.emit({"event": "item_done", "total": total, "path": path,
                   "status": status, "written": list(run.written),
                   "errors": errors})

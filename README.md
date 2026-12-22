@@ -16,21 +16,23 @@
 
 **Pov'Icon** turns your PNGs into clean icons: **Windows ICO** (transparency
 guaranteed at every size), **macOS ICNS**, **Linux hicolor sets**, plus
-full-resolution and square PNGs — with background removal, cropping and a
-batch queue.
+full-resolution and square PNGs — with background removal, cropping,
+resizing and batches, on a small **node canvas**: link the steps you need,
+see the result of each one, save the chain as a preset.
 
 </div>
 
-| AI cut-out | Icon cut-out |
-|---|---|
-| ![AI extraction of a machine from a photo](assets/screenshot-ai-extraction.png) | ![POV'ICON logo extracted and squared](assets/screenshot-icon-cutout.png) |
+![The node canvas: load, AI cut-out, crop, save](assets/screenshot-workflow.png)
 
 - **Background removal**: solid colour (colour + tolerance, colour picker,
   contour erosion, feathering) or **AI** (rembg: BEN3, BiRefNet, ISNet,
   U2-Net)
-- **Cropping**: automatic on transparent edges, or manual (square drag)
-- **Batch queue**: the settings you dial in on the first image apply to the
-  whole queue
+- **Cropping**: automatic on transparent edges, or a rectangle you draw
+- **Workflows**: a chain of nodes (load, size, cut out, crop, save) with
+  branches — one image can be saved as an icon *and* as a half-size PNG.
+  Impossible links are refused, doubtful ones are flagged
+- **Presets**: save a workflow and reuse it; four are built in
+- **Batches**: drop several images, the workflow runs once per image
 - **Aspect ratio always preserved**: the image fits inside the icon's square,
   centred — icons are never distorted
 - Light **Rust** UI (egui): light/dark themes, English / French / Spanish /
@@ -42,9 +44,10 @@ batch queue.
 
 Two layers: a light **Rust** GUI (egui/eframe) and a **Python engine**
 (`ico_tool`, JSON-lines over stdio) doing the image work with Pillow / numpy /
-scipy / rembg. The `.ico` is written by the Rust side (32-bit DIB entries +
-AND mask), so Windows honours alpha at **every** size — where Pillow-written
-ICOs break transparency below 256 px.
+scipy / rembg. The GUI edits a workflow (a small JSON graph) and the engine
+runs it — the very same document the CLI and AI agents use. Every `.ico`
+entry is written as a 32-bit DIB + AND mask, so Windows honours alpha at
+**every** size — where Pillow-written ICOs break transparency below 256 px.
 
 ## Install
 
@@ -88,10 +91,16 @@ cargo build --release          # Rust 1.95, pinned via rust-toolchain.toml
 
 ## Usage
 
-1. Drop one (or several) images onto the window, or click "Open images…"
-2. Pick the background removal (none / solid colour / AI) and the cropping
-3. Tick the formats you want, name the icon, choose the folder
-4. **Export** — or "Process queue" to apply the settings to every queued image
+1. Drop one (or several) images onto the window: they go into the **Load**
+   node
+2. Pick a preset, or build the chain yourself: **Add** a node, drag a link
+   from one dot to another (or to empty space to add the next node)
+3. Click a node to change its settings; each node shows its result. With
+   several images, the one picked in the Load list is the one previewed
+4. **Run** — every image goes through the workflow and the files are written
+
+Mouse wheel zooms, dragging the background pans, Ctrl+Z undoes. Your
+workflow is kept from one session to the next.
 
 The interface ships in English, French, Spanish and Italian (switch language
 in the bottom-right corner; French is the default on first launch).
@@ -120,8 +129,8 @@ python -m ico_tool.cli art/*.png --ai ben3 -f ico,sq --base 512 --json
 ```
 
 Formats: `ico`, `icns`, `png` (Linux hicolor set), `img` (full-resolution
-PNG), `sq` (square PNG at `--base`). The ICO writer is the same DIB 32-bit +
-AND-mask implementation as the GUI, so transparency holds at every size, and
+PNG), `sq` (square PNG at `--base`). The files are written by the same code
+as the GUI's, so transparency holds at every size, and
 non-square images are letterboxed — never stretched. With `--json` the CLI
 prints a machine-readable report (`ok_count`, `results[].written`, …) and
 exits 0 on success, 1 on partial failure, 2 on bad arguments. Progress and

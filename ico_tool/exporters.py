@@ -56,9 +56,9 @@ def _dib_entry(img):
 def ico_sizes(img, base_size=256, mode="ajuster"):
     """Tailles d'un .ico pour cette image -> (écrites, écartées).
 
-    Pas d'agrandissement : une taille plus grande que la source est écartée
-    (même règle que l'écrivain Rust de l'interface). En « remplir » c'est le
-    petit côté qui compte, puisque c'est lui qui doit couvrir le carré."""
+    Pas d'agrandissement : une taille plus grande que la source est écartée.
+    En « remplir » c'est le petit côté qui compte, puisque c'est lui qui doit
+    couvrir le carré."""
     limit = min(img.size) if mode == "remplir" else max(img.size)
     wanted = [s for s in ICO_SIZES if s <= base_size]
     return ([s for s in wanted if s <= limit],

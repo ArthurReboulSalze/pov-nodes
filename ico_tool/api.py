@@ -107,8 +107,11 @@ def check(doc):
     return validate(doc)
 
 
-def run(doc, executor=None, on_event=None, cancel=None):
+def run(doc, executor=None, on_event=None, cancel=None, keep=None):
     """Exécution complète -> rapport de `Executor.run` + « warnings ».
+
+    keep : fichiers dont les résultats restent en cache pour les aperçus
+    (défaut : le premier de chaque brique Charger).
 
     Un graphe refusé n'est pas exécuté : le rapport porte alors
     "invalid": true et la liste « errors »."""
@@ -119,8 +122,11 @@ def run(doc, executor=None, on_event=None, cancel=None):
         return {"ok": False, "invalid": True, "cancelled": False,
                 "ok_count": 0, "failed_count": 0, "items": [],
                 "errors": errors, "warnings": warnings}
+    if keep is None:
+        keep = [s.params["paths"][0] for s in graph.sources()
+                if s.params.get("paths")]
     report = (executor or Executor()).run(graph, on_event=on_event,
-                                          cancel=cancel)
+                                          cancel=cancel, keep=keep)
     return dict(report, warnings=warnings)
 
 

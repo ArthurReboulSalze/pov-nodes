@@ -10,8 +10,8 @@ Three integrations are available, all on the same engine:
    for Claude and other MCP clients, with image previews the agent can look
    at. **Start here** from an AI assistant.
 3. **JSONL engine** — `python -m ico_tool.server` : a long-lived stdio
-   server with the same operations the GUI uses (live preview loop, AI
-   extraction events, cancellable batch), plus the workflows.
+   server: the workflow operations the GUI itself runs on (validation,
+   per-node previews, cancellable runs, presets).
 
 All run fully locally. Nothing is uploaded anywhere; AI models only
 download their weights once to the user cache (`~/.rembg`).
@@ -133,23 +133,20 @@ yourself, set `PYTHONIOENCODING=utf-8` and read stdout tolerantly.
 | op | request (extras) | response / events |
 |---|---|---|
 | `ping` | — | `{"ok":true,"pong":true}` |
-| `open` | `path` | `{"ok":true,"w","h","bg":[r,g,b],"name"}` |
-| `params` | `mode:"aucun"\|"uni"\|"ia"`, `color`, `tol`, `erode`, `feather`, `crop:{mode,rect?}`, `trim_tol`, `pad`, `base`, `fit:"ajuster"\|"remplir"` | `{"ok":true,"zone":[x0,y0,x1,y1]\|null,"result_png_b64"}` (`null` while AI has no cache) |
-| `ai` | `model` | `{"ok":true,"started":true}` then events: `ai_progress {phase:"download"\|"run"}` → `ai_done` / `ai_error {error}` |
-| `export` | `dest`, `name`, `formats:[ico,icns,png,png_img,png_sq]`, same params as `params` | `{"ok":true,"written":N,"messages":[…],"trimmed_png_b64"?}` (`trimmed_png_b64` only when `"ico"` in formats — the ico itself is written by the Rust UI) |
-| `batch` | `paths:[…]`, `dest`, `formats`, same params | `{"ok":true,"started":true,"total":N}` then `batch_item {index,path,name,status:"ok"\|"error",…}` × N then `batch_done {ok,failed,cancelled}` |
-| `cancel` | — | `{"ok":true,"cancelled":true}` ; the running batch stops **between images** (`batch_done.cancelled:true`), the running workflow **between nodes** |
-| `flush_ai` | — | drains queued AI events (if you poll instead of streaming) |
+| `cancel` | — | `{"ok":true,"cancelled":true}` ; the running workflow stops **between nodes** (`report.cancelled:true`) |
 | `nodes` | — | `{"ok":true,"nodes":[…]}` |
 | `validate` | `workflow` + *common* | `{"ok":true,"valid":bool,"errors":[…],"warnings":[…]}` |
-| `run` | `workflow` + *common* | `{"ok":true,"started":true}`, then `item_start`, `node_start`, `node_progress`, `node_done`, `node_error`, `item_done`, and last `run_done {report}` |
+| `run` | `workflow` + *common*, `keep:[paths]` | `{"ok":true,"started":true}`, then `item_start`, `node_start`, `node_progress`, `node_done`, `node_error`, `item_done`, and last `run_done {report}` |
 | `preview` | `workflow` + *common*, `node`, `max_side`, `background:"transparent"\|"checker"`, `allow_slow` | `{"ok":true,"node","size","info","pending","png_b64"}` ; `pending:true` and `png_b64:null` when an AI cut-out would be needed. With `allow_slow:true` it is computed: `{"started":true}`, then `preview_done` or `preview_error` |
 | `presets` / `preset` / `preset_save` / `preset_delete` | — / `name` / `name`, `workflow`, `description`, `overwrite` / `name` | see "Workflows" |
 
 *common* = the optional fields `files`, `source`, `set`, `output_dir` (see
 "Workflows"). One `run` or slow `preview` at a time. Add an `id` to any
 request to get it back in the response, and in the events of `run` and
-`preview`.
+`preview`. `keep` lists the files whose results stay cached after a `run`,
+so their previews are instant (default: the first file of each `load`). A
+preview with several files shows the first one. When a node fails, the error
+response carries its id in `node`.
 
 Events can arrive interleaved with responses; the server serialises writes
 with a lock. Unknown ops return `{"ok":false,"error":…}`.
@@ -159,16 +156,19 @@ Minimal agent session:
 ```
 → {"op":"ping"}
 ← {"ok":true,"pong":true}
-→ {"op":"open","path":"C:/img/cartouche.png"}
-← {"ok":true,"w":1254,"h":1254,"bg":[17,17,17],"name":"cartouche"}
-→ {"op":"params","mode":"uni","color":[17,17,17],"tol":25,"erode":1,
-   "feather":1,"crop":{"mode":"auto"},"trim_tol":0,"pad":0,
-   "base":256,"fit":"ajuster"}
-← {"ok":true,"zone":[12,8,1240,1246],"result_png_b64":"iVBOR…"}
+→ {"op":"preview","id":1,"workflow":"icon","files":["C:/img/logo.png"],
+   "max_side":512}
+← {"ok":true,"node":"crop","type":"crop","file":"C:/img/logo.png",
+   "pending":false,"size":[1228,1238],"info":{"zone":[12,8,1240,1246],…},
+   "notices":[],"png_b64":"iVBOR…","id":1}
+→ {"op":"run","id":2,"workflow":"icon","files":["C:/img/logo.png"],
+   "output_dir":"C:/out"}
+← {"ok":true,"started":true,"id":2}
+← {"event":"item_start",…,"id":2} … {"event":"run_done","report":{"ok":true,…},"id":2}
 ```
 
-Use `batch` (not a loop of `export`) for many files: it caches nothing but
-keeps one server and reports per-item status.
+For many files, give them all to one `run`: the graph runs once per file and
+a failing file does not stop the others.
 
 ---
 
@@ -217,7 +217,13 @@ branches included. Everywhere, `WORKFLOW` is a preset name, the path of a
 | `save` | write files | `formats: [ico, icns, hicolor, png, png_square]`, `dir`, `name`, `size`, `fit` |
 
 Relative paths are resolved from the current directory (the MCP server only
-accepts absolute ones).
+accepts absolute ones). A node may carry a `ui` key (`{"pos": [x, y]}`, its
+place on the GUI canvas): the engine ignores it. In the catalogue, a param
+with `"when": {"mode": ["auto"]}` only has an effect in those cases.
+
+The GUI edits this same document: what you build on its canvas can be saved
+to a file or as a preset and run as is from the CLI, and the other way
+round. Its current workflow is kept in `%APPDATA%\IcoTool\workflow.json`.
 
 ### From the CLI
 
@@ -324,11 +330,12 @@ ico_tool/     Python engine (graph, executor, workflows, processing, matting,
               which share api.py
   nodes/      one module per node
   presets/    built-in workflow presets
-ico-tool-rs/  Rust UI (egui/eframe) + ICO writer (DIB 32-bit + AND mask)
+ico-tool-rs/  Rust UI (egui/eframe): the node canvas, in src/flow
 assets/       README media
 Lancer PovIcon.bat / lancer-pov-icon.sh   launchers (repo build or release)
 tests…        kept out of the public repo
 ```
 
-The Rust side is only the desktop UI and the Windows `.ico` writer; every
-image operation lives in the Python engine, which is what the CLI drives.
+The Rust side is only the desktop UI: it edits a workflow and asks the
+engine for everything else. Every image operation, `.ico` writing included,
+lives in the Python engine, which is what the CLI drives.

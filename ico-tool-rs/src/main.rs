@@ -4,8 +4,8 @@
 
 mod app;
 mod engine;
+mod flow;
 mod i18n;
-mod ico;
 mod state;
 mod theme;
 
@@ -29,7 +29,7 @@ fn main() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Pov'Icon")
         .with_inner_size([1180.0, 720.0])
-        .with_min_inner_size([760.0, 520.0]);
+        .with_min_inner_size([820.0, 520.0]);
     if let Some(icon) = icon {
         viewport = viewport.with_icon(icon);
     }
