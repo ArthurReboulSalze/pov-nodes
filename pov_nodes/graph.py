@@ -3,12 +3,12 @@
 Un graphe est un document JSON — la source unique pour la fenêtre, le CLI et
 les agents :
 
-    {"version": 1,
+    {"version": 2,
      "nodes": {
        "src":  {"type": "load", "params": {"paths": ["logo.png"]}},
-       "cut":  {"type": "matte_ai", "params": {"model": "ben3"}, "in": "src"},
+       "cut":  {"type": "matte", "params": {"method": "ai"}, "in": "src"},
        "crop": {"type": "crop", "in": "cut"},
-       "out":  {"type": "save", "params": {"formats": ["ico", "png"]},
+       "out":  {"type": "save_icon", "params": {"formats": ["ico"]},
                 "in": "crop"}}}
 
 « in » relie l'entrée d'une brique à la sortie d'une autre : un identifiant
@@ -25,7 +25,8 @@ import copy
 import re
 from dataclasses import dataclass, field
 
-VERSION = 1
+from .compat import VERSION, upgrade
+
 _ID = re.compile(r"^[\w-]+$")
 
 # Erreurs qui n'empêchent pas de calculer un aperçu partiel : elles ne
@@ -75,6 +76,7 @@ class Param:
     """Réglage d'une brique.
 
     kind : int | float | bool | enum | color | rect | string | dir | paths
+           | text (texte sur plusieurs lignes)
            | flags (liste de valeurs parmi `choices`)
     """
     name: str
@@ -92,6 +94,12 @@ class Param:
     # (autre paramètre, valeurs) : n'agit que dans ces cas. Indicatif — sert à
     # masquer le réglage dans l'interface, jamais à refuser une valeur
     when: tuple = None
+    # enum : fonction rendant les valeurs utilisables sur cette machine
+    available: object = None
+
+    def applies(self, params):
+        """Le réglage agit-il avec ces valeurs-là ?"""
+        return self.when is None or params.get(self.when[0]) in self.when[1]
 
     def _range(self, v):
         if self.min is not None and v < self.min or \
@@ -147,7 +155,7 @@ class Param:
                     for c in v):
                 return [int(c) for c in v]
             raise ValueError("rectangle attendu : [x0, y0, x1, y1] ou null")
-        if k in ("string", "dir"):
+        if k in ("string", "dir", "text"):
             if not isinstance(v, str):
                 raise ValueError("texte attendu")
             return v
@@ -198,6 +206,8 @@ class Param:
             out["auto"] = True
         if self.extensions:
             out["extensions"] = list(self.extensions)
+        if self.available is not None:
+            out["available"] = list(self.available())
         if self.when:
             out["when"] = {self.when[0]: list(self.when[1])}
         return out
@@ -213,6 +223,8 @@ class NodeSpec:
     lint(node, graph)        -> constats propres à la brique (facultatif)
     cache_token(params)      -> état externe dont dépend le résultat, par
                                 exemple la date de modification d'un fichier
+    preview(ctx, inputs, params) -> {"image": …} : pour une brique d'écriture,
+                                ce qu'elle écrirait, sans rien écrire
     """
     type: str
     title: str
@@ -222,11 +234,19 @@ class NodeSpec:
     inputs: dict = field(default_factory=dict)    # port -> type de donnée
     outputs: dict = field(default_factory=dict)
     tags: frozenset = frozenset()
-    slow: bool = False          # longue (IA) : jamais recalculée pour un aperçu
+    # longue (IA) : jamais recalculée pour un aperçu. Ou (paramètre, valeurs) :
+    # longue seulement dans ces cas
+    slow: object = False
     side_effect: bool = False   # écrit des fichiers : jamais mise en cache
     lint: object = None
     cache_token: object = None
+    preview: object = None
     order: int = 100            # rang dans le catalogue
+
+    def is_slow(self, params):
+        if isinstance(self.slow, tuple):
+            return params.get(self.slow[0]) in self.slow[1]
+        return bool(self.slow)
 
     def param(self, name):
         for p in self.params:
@@ -263,11 +283,15 @@ class NodeSpec:
                 if self.param(k) is not None}
 
     def describe(self):
-        return {"type": self.type, "title": self.title, "help": self.help,
+        out = {"type": self.type, "title": self.title, "help": self.help,
                 "inputs": dict(self.inputs), "outputs": dict(self.outputs),
                 "params": [p.describe() for p in self.params],
-                "slow": self.slow, "writes_files": self.side_effect,
+                "slow": bool(self.slow), "writes_files": self.side_effect,
+                "previews": bool(self.outputs) or self.preview is not None,
                 "tags": sorted(self.tags)}
+        if isinstance(self.slow, tuple):
+            out["slow_when"] = {self.slow[0]: list(self.slow[1])}
+        return out
 
 
 class Registry:
@@ -478,6 +502,7 @@ def analyse(doc, registry=None):
     pour que l'interface puisse les afficher brique par brique."""
     registry = registry or default_registry()
     issues = []
+    doc = upgrade(doc)      # anciens documents : toujours acceptés
     if not isinstance(doc, dict):
         return None, [error("bad_document", "le graphe doit être un objet JSON")]
     version = doc.get("version", VERSION)

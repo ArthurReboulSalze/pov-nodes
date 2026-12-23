@@ -18,11 +18,15 @@ import os
 import re
 import shutil
 
+from .compat import upgrade
 from .graph import RUN_ONLY, GraphError, analyse, default_registry
 from .nodes.load import accepts
 
 BUILTIN_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "presets")
-_NAME = re.compile(r"^\w[\w \-]{0,63}$")
+# le nom devient un nom de fichier, sur tous les systèmes : ni séparateur, ni
+# caractère réservé par Windows, ni point ou espace à la fin
+_NAME = re.compile(r"^\w(?:[\w \-'’().,+&×#!]{0,62}[\w\-'’)+×#!])?$")
+_RESERVED = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$", re.I)
 
 
 # ------------------------------------------------------------ chaîne standard
@@ -30,9 +34,12 @@ _NAME = re.compile(r"^\w[\w \-]{0,63}$")
 def icon_workflow(paths=(), matte=None, crop=None, save=None, resize=None):
     """Chaîne standard : load → [resize] → [matte] → [crop] → [save].
 
-    matte  : None ou (type, params), type = « matte_color » ou « matte_ai »
-    resize, crop, save : paramètres de la brique, ou None pour l'omettre
-    """
+    resize, matte, crop, save : paramètres de la brique, ou None pour
+    l'omettre
+
+    Document de la version 1 (une seule brique « save », avec « formats ») :
+    c'est la forme que le CLI historique a toujours produite ; elle est
+    convertie à la lecture comme tout ancien document."""
     nodes = {"load": {"type": "load", "params": {"paths": list(paths)}}}
     last = "load"
 
@@ -44,7 +51,7 @@ def icon_workflow(paths=(), matte=None, crop=None, save=None, resize=None):
     if resize is not None:
         add("resize", "resize", resize)
     if matte is not None:
-        add("matte", matte[0], matte[1])
+        add("matte", "matte", matte)
     if crop is not None:
         add("crop", "crop", crop)
     if save is not None:
@@ -135,9 +142,11 @@ def presets_dir():
 
 
 def _check_name(name):
-    if not isinstance(name, str) or not _NAME.match(name):
+    if not isinstance(name, str) or not _NAME.match(name) \
+            or _RESERVED.match(name):
         raise ValueError("nom de preset invalide : lettres, chiffres, "
-                         "espaces, _ et -, 64 caractères au plus")
+                         "espaces et ponctuation courante (- _ ' . , + ( )), "
+                         "64 caractères au plus")
     return name
 
 
@@ -164,13 +173,14 @@ def _scan(folder, builtin):
             continue    # fichier abîmé : ignoré plutôt que de tout bloquer
         out[name.lower()] = {
             "name": name, "description": str(doc.get("description", "")),
+            "icon": str(doc.get("icon") or ""),
             "builtin": builtin, "path": path}
     return out
 
 
 def list_presets():
     """Presets disponibles, triés par nom :
-    [{"name", "description", "builtin", "path"}]."""
+    [{"name", "description", "icon", "builtin", "path"}]."""
     found = _scan(BUILTIN_DIR, True)
     found.update(_scan(presets_dir(), False))
     return sorted(found.values(), key=lambda p: p["name"].lower())
@@ -184,14 +194,14 @@ def load_preset(name):
     raise ValueError(f"preset inconnu : {name}")
 
 
-def save_preset(name, doc, description=None, keep_inputs=False):
+def save_preset(name, doc, description=None, keep_inputs=False, icon=None):
     """Enregistre un graphe comme preset utilisateur -> chemin du fichier.
 
     Les fichiers d'entrée sont retirés (sauf keep_inputs) : un preset est une
     recette, pas un travail en cours. Un graphe incomplet est accepté, un
     graphe incohérent (brique ou réglage inconnu, boucle) est refusé."""
     _check_name(name)
-    out = copy.deepcopy(doc)
+    out = upgrade(copy.deepcopy(doc))
     if not keep_inputs:
         for node_id in source_ids(out):
             node_params(out, node_id)["paths"] = []
@@ -200,9 +210,13 @@ def save_preset(name, doc, description=None, keep_inputs=False):
                 and i["code"] not in RUN_ONLY]
     if graph is None or blocking:
         raise GraphError(blocking or issues)
-    saved = {"version": out.get("version", 1), "name": name,
+    saved = {"version": out.get("version", 2), "name": name,
              "description": description if description is not None
              else str(out.get("description", ""))}
+    if icon is not None:
+        if not isinstance(icon, str) or not re.fullmatch(r"[\w-]{0,32}", icon):
+            raise ValueError("icon : nom d'un pictogramme attendu")
+        saved["icon"] = icon
     saved.update({k: v for k, v in out.items() if k not in saved})
     folder = presets_dir()
     os.makedirs(folder, exist_ok=True)

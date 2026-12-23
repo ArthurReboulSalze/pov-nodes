@@ -190,8 +190,9 @@ class _Run:
         node = self.graph.nodes[nid]
         spec = node.spec
         params = self.params(node)
+        # un réglage sans effet (celui d'un autre mode) ne relance rien
         relevant = {p.name: params[p.name] for p in spec.params
-                    if p.affects_output}
+                    if p.affects_output and p.applies(params)}
         token = spec.cache_token(params) if spec.cache_token else None
         parts = [spec.type,
                  json.dumps(relevant, sort_keys=True, ensure_ascii=False),
@@ -229,7 +230,8 @@ class _Run:
                        "ms": 0})
             return hit
         values = self.inputs(node)
-        if values is None or (node.spec.slow and not self.allow_slow):
+        if values is None or (not self.allow_slow
+                              and node.spec.is_slow(node.params)):
             return None
         return self.compute(node, values, key)
 
@@ -249,7 +251,7 @@ class _Run:
             raise NodeFailure(node.id, exc) from exc
         result = NodeResult(outputs or {}, ctx.info, ctx.notices)
         if key is not None and not node.spec.side_effect:
-            self.ex.cache.put(key, result, slow=node.spec.slow)
+            self.ex.cache.put(key, result, slow=node.spec.is_slow(node.params))
             self.added.add(key)
         self.seen[node.id] = result
         self.emit({"event": "node_done", "node": node.id, "cached": False,
@@ -291,6 +293,29 @@ class Executor:
         run = _Run(self, graph, self._binding(graph, node_id, item),
                    on_event, cancel, allow_slow)
         return run.result(node_id)
+
+    def preview(self, graph, node_id, *, item=None, allow_slow=True,
+                on_event=None, cancel=None):
+        """Comme `evaluate`, mais accepte aussi une brique d'écriture qui
+        sait montrer ce qu'elle écrirait (rien n'est écrit)."""
+        node = graph.nodes[node_id]
+        if not node.spec.outputs and node.spec.preview is None:
+            raise ValueError(f"« {node_id} » n'a pas d'image à montrer")
+        if not node.spec.side_effect:
+            return self.evaluate(graph, node_id, item=item,
+                                 allow_slow=allow_slow, on_event=on_event,
+                                 cancel=cancel)
+        run = _Run(self, graph, self._binding(graph, node_id, item),
+                   on_event, cancel, allow_slow)
+        values = run.inputs(node)
+        if values is None:
+            return None
+        ctx = NodeContext(node, run.item_of(node), run)
+        try:
+            outputs = node.spec.preview(ctx, values, run.params(node))
+        except Exception as exc:
+            raise NodeFailure(node.id, exc) from exc
+        return NodeResult(outputs, ctx.info, ctx.notices)
 
     def run(self, graph, *, on_event=None, cancel=None, keep=()):
         """Exécution complète -> rapport.

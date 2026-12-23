@@ -11,16 +11,22 @@ use eframe::egui::{
     Shape, Stroke, StrokeKind, Vec2,
 };
 
-use super::model::{Catalog, Doc, Link, NodeSpec, STEP_X, STEP_Y};
+use super::model::{snap, Catalog, Doc, Link, NodeSpec, With, GRID, STEP_X, STEP_Y};
 use super::text::{self, t};
 use crate::i18n::Lang;
 
-pub const NODE_W: f32 = 184.0;
-const HEADER: f32 = 28.0;
-const THUMB: f32 = 112.0;
-const FOOTER: f32 = 24.0;
+pub const NODE_W: f32 = 192.0;
+const HEADER: f32 = 20.0;
+const THUMB: f32 = 116.0;
+const FOOTER: f32 = 20.0;
+/// Texte d'une note : taille, et marges de part et d'autre.
+const NOTE_FONT: f32 = 13.0;
+const NOTE_PAD: f32 = 10.0;
 const PORT_R: f32 = 6.0;
+const PORT_GAP: f32 = 22.0;
 const ZOOM: std::ops::RangeInclusive<f32> = 0.25..=2.5;
+/// Temps à rester au-dessus d'une brique pour la remplacer (secondes).
+pub const DWELL: f64 = 0.5;
 
 pub const RED: Color32 = Color32::from_rgb(235, 90, 90);
 pub const ORANGE: Color32 = Color32::from_rgb(235, 170, 90);
@@ -47,10 +53,14 @@ impl Selection {
 #[derive(Default, Clone)]
 pub struct NodeView {
     pub image: Option<egui::TextureHandle>,
+    /// Pictogramme de la brique, dans son bandeau.
+    pub icon: Option<egui::TextureHandle>,
     /// Texte à la place (ou par-dessus) l'image.
     pub caption: Option<String>,
     /// Ligne du bas, à la place du réglage principal.
     pub summary: Option<String>,
+    /// Texte d'une note (sinon None).
+    pub note: Option<String>,
     /// Propose le bouton « Extraire ».
     pub extract: bool,
     pub busy: bool,
@@ -64,6 +74,10 @@ pub struct NodeView {
 pub enum Action {
     Extract(String),
     Note(&'static str),
+    /// Clic sur une brique : montrer ses réglages.
+    Inspect(String),
+    /// Clic à côté des briques.
+    Away,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -102,6 +116,16 @@ pub struct Canvas {
     menu: Option<AddMenu>,
     /// Le menu vient de s'ouvrir : le clic qui l'a ouvert ne le ferme pas.
     menu_fresh: bool,
+    /// Brique survolée par une autre qu'on glisse, et depuis quand.
+    aimed: Option<(String, f64)>,
+    /// Brique à garder dans le champ jusqu'à cet instant (le panneau de
+    /// droite s'ouvre et rétrécit le canevas).
+    pub keep: Option<(String, f64)>,
+    /// Décalage fait pour cela, rendu quand le canevas s'élargit de nouveau
+    /// (oublié dès que l'utilisateur se déplace lui-même).
+    nudge: f32,
+    /// Taille des notes, qui suit leur texte.
+    sizes: HashMap<String, Vec2>,
     /// Place occupée au dernier affichage.
     pub rect: Rect,
     checker: Option<egui::TextureHandle>,
@@ -116,6 +140,10 @@ impl Default for Canvas {
             drag: None,
             menu: None,
             menu_fresh: false,
+            aimed: None,
+            keep: None,
+            nudge: 0.0,
+            sizes: HashMap::new(),
             rect: Rect::NOTHING,
             checker: None,
         }
@@ -126,18 +154,21 @@ impl Default for Canvas {
 
 pub fn node_size(spec: &NodeSpec) -> Vec2 {
     let ports = spec.inputs.len().max(spec.outputs.len()) as f32;
-    let body = if spec.outputs.is_empty() { 0.0 } else { THUMB };
-    Vec2::new(NODE_W, (HEADER + body + FOOTER).max(HEADER + ports * 22.0 + 6.0))
+    let body = if spec.shows_image() { THUMB } else { 0.0 };
+    Vec2::new(NODE_W, (HEADER + body + FOOTER).max(ports * PORT_GAP + 12.0))
 }
 
-/// Position d'un rond par rapport au coin de la brique.
+/// Position d'un rond par rapport au coin de la brique : au milieu du côté,
+/// et s'il y en a plusieurs, répartis autour de ce milieu.
 fn port_offset(spec: &NodeSpec, port: &str, output: bool) -> Vec2 {
     let ports = if output { &spec.outputs } else { &spec.inputs };
     let i = ports.keys().position(|p| p == port).unwrap_or(0) as f32;
-    Vec2::new(if output { NODE_W } else { 0.0 }, HEADER + 14.0 + i * 22.0)
+    let middle = (ports.len().max(1) - 1) as f32 / 2.0;
+    let y = node_size(spec).y / 2.0 + (i - middle) * PORT_GAP;
+    Vec2::new(if output { NODE_W } else { 0.0 }, y)
 }
 
-fn tag_color(spec: &NodeSpec) -> Color32 {
+pub fn tag_color(spec: &NodeSpec) -> Color32 {
     let has = |t: &str| spec.tags.iter().any(|x| x == t);
     if has("source") {
         Color32::from_rgb(66, 118, 190)
@@ -145,6 +176,8 @@ fn tag_color(spec: &NodeSpec) -> Color32 {
         Color32::from_rgb(140, 92, 190)
     } else if has("crop") {
         Color32::from_rgb(184, 124, 44)
+    } else if has("note") {
+        Color32::from_rgb(150, 126, 40)
     } else if spec.writes_files {
         Color32::from_rgb(42, 132, 84)
     } else {
@@ -227,6 +260,27 @@ impl Canvas {
         [v.x, v.y]
     }
 
+    fn size_of(&self, id: &str, spec: &NodeSpec) -> Vec2 {
+        self.sizes.get(id).copied().unwrap_or_else(|| node_size(spec))
+    }
+
+    /// Hauteur de chaque note d'après son texte, arrondie à la grille.
+    fn measure_notes(&mut self, ui: &egui::Ui, doc: &Doc, views: &HashMap<String, NodeView>) {
+        self.sizes.clear();
+        for n in &doc.nodes {
+            let Some(text) = views.get(&n.id).and_then(|v| v.note.as_ref()) else { continue };
+            let galley = ui.painter().layout(
+                text.clone(),
+                FontId::proportional(NOTE_FONT),
+                Color32::WHITE,
+                NODE_W - 2.0 * NOTE_PAD,
+            );
+            let height = (HEADER + galley.size().y + 2.0 * NOTE_PAD).max(HEADER + 40.0);
+            let height = (height / GRID).ceil() * GRID;
+            self.sizes.insert(n.id.clone(), Vec2::new(NODE_W, height));
+        }
+    }
+
     pub fn fit(&mut self) {
         self.fit_wanted = true;
     }
@@ -241,13 +295,14 @@ impl Canvas {
         for n in &doc.nodes {
             if let Some(spec) = catalog.get(&n.type_) {
                 let min = Pos2::new(n.pos[0], n.pos[1]);
-                all = all.union(Rect::from_min_size(min, node_size(spec)));
+                all = all.union(Rect::from_min_size(min, self.size_of(&n.id, spec)));
             }
         }
         if !all.is_positive() {
             return;
         }
         let all = all.expand(36.0);
+        self.nudge = 0.0;
         self.zoom = (self.rect.width() / all.width())
             .min(self.rect.height() / all.height())
             .clamp(*ZOOM.start(), 1.25);
@@ -256,7 +311,7 @@ impl Canvas {
 
     pub fn node_rect(&self, doc: &Doc, catalog: &Catalog, id: &str) -> Option<Rect> {
         let n = doc.node(id)?;
-        let size = node_size(catalog.get(&n.type_)?);
+        let size = self.size_of(id, catalog.get(&n.type_)?);
         Some(Rect::from_min_size(self.to_screen(n.pos), size * self.zoom))
     }
 
@@ -352,11 +407,19 @@ impl Canvas {
         let mut actions = Vec::new();
         let rect = ui.available_rect_before_wrap();
         ui.advance_cursor_after_rect(rect);
+        let wider = (rect.width() - self.rect.width()) / self.zoom;
+        if wider > 0.0 && self.nudge > 0.0 {
+            let back = wider.min(self.nudge);
+            self.origin.x -= back;
+            self.nudge -= back;
+        }
         self.rect = rect;
+        self.measure_notes(ui, doc, views);
         if self.fit_wanted && rect.width() > 50.0 {
             self.fit_wanted = false;
             self.apply_fit(doc, catalog);
         }
+        self.keep_in_view(ui, doc, catalog);
         let base = ui.scope_id().with("canvas");
         let back = ui.interact(rect, base, Sense::click_and_drag());
         self.navigate(ui, &back);
@@ -411,6 +474,9 @@ impl Canvas {
             if resp.clicked() || resp.drag_started() || resp.secondary_clicked() {
                 *selected = Some(Selection::Node(id.clone()));
                 self.menu = None;
+            }
+            if resp.clicked() {
+                actions.push(Action::Inspect(id.clone()));
             }
             if resp.drag_started_by(egui::PointerButton::Primary) {
                 if let Some(p) = ui.input(|i| i.pointer.press_origin()) {
@@ -482,6 +548,7 @@ impl Canvas {
                 .and_then(|p| self.link_at(doc, catalog, p, ""));
             *selected = hit.map(|(n, p)| Selection::Link(n, p));
             self.menu = None;
+            actions.push(Action::Away);
         }
         if back.secondary_clicked() || back.double_clicked() {
             if let Some(p) = back.interact_pointer_pos() {
@@ -513,14 +580,16 @@ impl Canvas {
         let hover = ui.input(|i| i.pointer.hover_pos()).filter(|p| self.rect.contains(*p));
         if let Some(p) = hover.filter(|_| ui.ui_contains_pointer() && self.menu.is_none()) {
             let (scroll, pinch) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta()));
-            let factor = pinch * (scroll * 0.0025).exp();
+            let factor = pinch * (scroll * 0.004).exp();
             if (factor - 1.0).abs() > 1e-4 {
+                self.nudge = 0.0;
                 let before = self.to_world(p);
                 self.zoom = (self.zoom * factor).clamp(*ZOOM.start(), *ZOOM.end());
                 let after = self.to_world(p);
                 self.origin += Vec2::new(before[0] - after[0], before[1] - after[1]);
             }
             if ui.input(|i| i.pointer.button_down(egui::PointerButton::Middle)) {
+                self.nudge = 0.0;
                 self.origin -= ui.input(|i| i.pointer.delta()) / self.zoom;
             }
         }
@@ -582,12 +651,22 @@ impl Canvas {
         if marked {
             text_rect.max.x -= 18.0 * z;
         }
-        line(painter, text_rect, title, self.font(13.5), Color32::WHITE, false);
+        if let Some(icon) = view.icon.as_ref().filter(|_| z > 0.4) {
+            let side = 16.0 * z;
+            let at = Rect::from_center_size(
+                head.left_center() + Vec2::new(6.0 * z + side / 2.0, 0.0),
+                Vec2::splat(side),
+            );
+            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+            painter.image(icon.id(), at, uv, Color32::WHITE);
+            text_rect.min.x = at.right() + 5.0 * z;
+        }
+        line(painter, text_rect, title, self.font(11.5), Color32::WHITE, false);
         let mark = head.right_center() - Vec2::new(14.0 * z, 0.0);
         let blocking = view.issues.iter().any(|i| i.0);
         if view.busy {
             let angle = ui.input(|i| i.time) as f32 * 4.0;
-            let arc = |k: f32| mark + Vec2::angled(angle + k * 0.45) * 6.0 * z;
+            let arc = |k: f32| mark + Vec2::angled(angle + k * 0.45) * 5.5 * z;
             painter.add(Shape::line(
                 (0..10).map(|k| arc(k as f32)).collect(),
                 Stroke::new(2.0 * z, Color32::WHITE),
@@ -599,16 +678,28 @@ impl Canvas {
                 (_, true) if view.issues.is_empty() => ("✓", GREEN),
                 _ => ("!", ORANGE),
             };
-            painter.circle(mark, 8.0 * z, color, Stroke::new(1.0, Color32::WHITE));
+            painter.circle(mark, 7.0 * z, color, Stroke::new(1.0, Color32::WHITE));
             painter.text(
                 mark,
                 Align2::CENTER_CENTER,
                 sign,
-                FontId::proportional(self.font(12.0)),
+                FontId::proportional(self.font(10.5)),
                 Color32::WHITE,
             );
         }
-        if !spec.outputs.is_empty() {
+        if let Some(text) = view.note.as_ref().filter(|_| z > 0.3) {
+            let body = Rect::from_min_max(r.min + Vec2::new(0.0, HEADER * z), r.max);
+            let color = v.text_color();
+            let galley = painter.layout(
+                text.clone(),
+                FontId::proportional(self.font(NOTE_FONT)),
+                color,
+                (NODE_W - 2.0 * NOTE_PAD) * z,
+            );
+            let inside = painter.with_clip_rect(body.intersect(self.rect));
+            inside.galley(body.min + Vec2::splat(NOTE_PAD) * z, galley, color);
+        }
+        if spec.shows_image() {
             let area = Rect::from_min_size(
                 r.min + Vec2::new(0.0, HEADER * z),
                 Vec2::new(r.width(), THUMB * z),
@@ -639,12 +730,12 @@ impl Canvas {
                 }
             }
         }
-        if z > 0.4 {
+        if z > 0.4 && view.note.is_none() {
             let foot = Rect::from_min_max(
                 Pos2::new(r.left() + 12.0 * z, r.bottom() - FOOTER * z),
                 Pos2::new(r.right() - 10.0 * z, r.bottom()),
             );
-            line(painter, foot, summary, self.font(12.0), v.text_color(), false);
+            line(painter, foot, summary, self.font(11.0), v.text_color(), false);
         }
         let border = if chosen {
             Stroke::new(2.5, v.selection.stroke.color)
@@ -743,14 +834,21 @@ impl Canvas {
             return;
         };
         match &drag {
-            Drag::Pan => self.origin -= ui.input(|i| i.pointer.delta()) / self.zoom,
+            Drag::Pan => {
+                self.nudge = 0.0;
+                self.origin -= ui.input(|i| i.pointer.delta()) / self.zoom;
+            }
             Drag::Node(id, grab) => {
-                let to = self.to_world(p - *grab);
+                let to = snap(self.to_world(p - *grab));
                 if let Some(n) = doc.node_mut(id) {
                     n.pos = to;
                 }
-                if released {
-                    if let Some((to, port)) = insert {
+                let swap = self.aim(ui, lang, catalog, doc, p, &With::Node(id.clone()));
+                if released && !abort {
+                    if let Some((next, id)) = swap {
+                        *doc = next;
+                        *selected = Some(Selection::Node(id));
+                    } else if let Some((to, port)) = insert {
                         doc.insert_in_link(catalog, id, &to, &port);
                     }
                 }
@@ -816,7 +914,90 @@ impl Canvas {
         }
         if released || abort {
             self.drag = None;
+            self.aimed = None;
         }
+    }
+
+    /// Une brique est glissée au-dessus d'une autre : après un court arrêt,
+    /// rend le document où elle la remplace. L'anneau montre où on en est.
+    pub fn aim(
+        &mut self,
+        ui: &egui::Ui,
+        lang: Lang,
+        catalog: &Catalog,
+        doc: &Doc,
+        p: Pos2,
+        with: &With,
+    ) -> Option<(Doc, String)> {
+        let under = doc.nodes.iter().rev().find(|n| {
+            *with != With::Node(n.id.clone())
+                && self.rect.contains(p)
+                && self.node_rect(doc, catalog, &n.id).is_some_and(|r| r.contains(p))
+        });
+        let Some(target) = under.map(|n| n.id.clone()) else {
+            self.aimed = None;
+            return None;
+        };
+        let now = ui.input(|i| i.time);
+        let since = match &self.aimed {
+            Some((id, since)) if *id == target => *since,
+            _ => {
+                self.aimed = Some((target.clone(), now));
+                now
+            }
+        };
+        let part = ((now - since) / DWELL).clamp(0.0, 1.0) as f32;
+        ui.ctx().request_repaint();
+        let result = doc.replace(catalog, &target, with);
+        let r = self.node_rect(doc, catalog, &target)?;
+        let layer = egui::LayerId::new(egui::Order::Foreground, Id::unique("flow-replace"));
+        let painter = ui.ctx().layer_painter(layer).with_clip_rect(self.rect);
+        let color = if result.is_some() { GREEN } else { RED };
+        let round = 8.0 * self.zoom;
+        painter.rect_filled(r, round, color.gamma_multiply(0.28 * part));
+        let outline = r.expand(3.0);
+        painter.rect_stroke(
+            outline,
+            round,
+            Stroke::new(1.0 + 2.5 * part, color.gamma_multiply(0.3 + 0.7 * part)),
+            StrokeKind::Outside,
+        );
+        if part < 1.0 {
+            return None;
+        }
+        let words = t(lang, if result.is_some() { "replace" } else { "no_replace" });
+        let font = FontId::proportional(13.0);
+        let galley = painter.layout_no_wrap(words.to_string(), font, Color32::WHITE);
+        let tag = Rect::from_center_size(
+            Pos2::new(outline.center().x, outline.top() - 16.0),
+            galley.size() + Vec2::new(16.0, 8.0),
+        );
+        painter.rect_filled(tag, 6.0, color.gamma_multiply(0.95));
+        painter.galley(tag.min + Vec2::new(8.0, 4.0), galley, Color32::WHITE);
+        result
+    }
+
+    /// Fin d'un glisser venu du volet.
+    pub fn stop_aiming(&mut self) {
+        self.aimed = None;
+    }
+
+    /// Le canevas rétrécit parce que le panneau s'ouvre : la brique cliquée
+    /// ne doit pas passer dessous.
+    fn keep_in_view(&mut self, ui: &egui::Ui, doc: &Doc, catalog: &Catalog) {
+        let Some((id, until)) = self.keep.clone() else { return };
+        if ui.input(|i| i.time) > until || self.drag.is_some() {
+            self.keep = None;
+            return;
+        }
+        if let Some(r) = self.node_rect(doc, catalog, &id) {
+            let over = r.right() + 24.0 - self.rect.right();
+            if over > 0.0 {
+                self.origin.x += over / self.zoom;
+                self.nudge += over / self.zoom;
+            }
+        }
+        ui.ctx().request_repaint();
     }
 
     fn paint_drag(
@@ -856,12 +1037,13 @@ impl Canvas {
     ) -> Option<(Doc, String)> {
         let mut next = doc.clone();
         let [x, y] = menu.world;
-        let port_y = HEADER + 14.0;
+        // les ronds sont au milieu des côtés : le lien arrive tout droit
+        let middle = node_size(spec).y / 2.0;
         let pos = match menu.from {
             AddFrom::Nothing => [x - NODE_W / 2.0, y - HEADER / 2.0],
-            AddFrom::Output(_) => [x, y - port_y],
-            AddFrom::Input(..) => [x - NODE_W, y - port_y],
-            AddFrom::InLink(..) => [x - NODE_W / 2.0, y - port_y],
+            AddFrom::Output(_) => [x, y - middle],
+            AddFrom::Input(..) => [x - NODE_W, y - middle],
+            AddFrom::InLink(..) => [x - NODE_W / 2.0, y - middle],
         };
         let id = next.add(&spec.type_, pos);
         let ok = match &menu.from {
@@ -920,6 +1102,26 @@ impl Canvas {
         self.menu_fresh = false;
     }
 
+    /// Pose une brique venue du volet à l'endroit du pointeur ; sur un lien,
+    /// elle s'y insère. None hors du canevas.
+    pub fn drop_node(
+        &mut self,
+        doc: &mut Doc,
+        catalog: &Catalog,
+        type_: &str,
+        at: Pos2,
+    ) -> Option<String> {
+        if !self.rect.contains(at) {
+            return None;
+        }
+        let [x, y] = self.to_world(at);
+        let id = doc.add(type_, [x - NODE_W / 2.0, y - HEADER / 2.0]);
+        if let Some((to, port)) = self.link_at(doc, catalog, at, &id) {
+            doc.insert_in_link(catalog, &id, &to, &port);
+        }
+        Some(id)
+    }
+
     /// Amène une brique dans le champ si elle en est sortie.
     pub fn reveal(&mut self, doc: &Doc, catalog: &Catalog, id: &str) {
         let Some(r) = self.node_rect(doc, catalog, id) else { return };
@@ -931,7 +1133,7 @@ impl Canvas {
     /// Position libre pour une brique ajoutée sans lien.
     pub fn free_spot(&self, doc: &Doc) -> [f32; 2] {
         let [x, y] = self.to_world(self.rect.center());
-        let mut pos = [x - NODE_W / 2.0, y - 80.0];
+        let mut pos = snap([x - NODE_W / 2.0, y - 80.0]);
         while doc.nodes.iter().any(|n| {
             (n.pos[0] - pos[0]).abs() < STEP_X * 0.8 && (n.pos[1] - pos[1]).abs() < STEP_Y * 0.8
         }) {

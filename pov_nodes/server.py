@@ -12,6 +12,8 @@ Opérations (voir api.py) :
   run      {workflow, ...}             -> (thread) événements puis run_done
   preview  {workflow, node, ...}       -> png_b64 d'une brique
   cancel                               -> arrête le workflow en cours
+  upgrade  {workflow}                  -> le document au format courant
+  icons                                -> pictogrammes (briques, presets)
   presets, preset, preset_save, preset_delete, ping
 
 Un champ « id » dans une requête est recopié dans sa réponse et, pour run et
@@ -165,6 +167,12 @@ class Engine:
 
         self._in_background(work)
 
+    def op_upgrade(self, msg):
+        _send({"ok": True, "workflow": api.load_workflow(msg.get("workflow"))})
+
+    def op_icons(self, msg):
+        _send(api.icons())
+
     def op_presets(self, msg):
         _send(api.presets())
 
@@ -175,7 +183,8 @@ class Engine:
         _send(api.preset_save(msg.get("name"),
                               api.load_workflow(msg.get("workflow")),
                               msg.get("description"),
-                              bool(msg.get("overwrite", False))))
+                              bool(msg.get("overwrite", False)),
+                              msg.get("icon")))
 
     def op_preset_delete(self, msg):
         _send(api.preset_delete(msg.get("name")))
@@ -184,8 +193,8 @@ class Engine:
         _send({"ok": True, "pong": True})
 
 
-OPS = ("ping", "cancel", "nodes", "validate", "run", "preview", "presets",
-       "preset", "preset_save", "preset_delete")
+OPS = ("ping", "cancel", "nodes", "validate", "run", "preview", "upgrade",
+       "icons", "presets", "preset", "preset_save", "preset_delete")
 
 
 def main():

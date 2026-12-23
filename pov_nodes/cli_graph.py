@@ -87,6 +87,8 @@ def build_parser():
     a.add_argument("name")
     a.add_argument("workflow", metavar="WORKFLOW", help=WORKFLOW_HELP)
     a.add_argument("--description")
+    a.add_argument("--icon", help="picture shown in the app (names: "
+                                  "icon_names of `presets --json`)")
     a.add_argument("--overwrite", action="store_true",
                    help="replace an existing user preset")
     a = acts.add_parser("delete", help="delete a user preset")
@@ -200,7 +202,8 @@ def cmd_presets(args):
         return 0
     if args.action == "save":
         out = api.preset_save(args.name, api.load_workflow(
-            _workflow(args.workflow)), args.description, args.overwrite)
+            _workflow(args.workflow)), args.description, args.overwrite,
+            args.icon)
         text = f"✓ {out['name']}  →  {out['path']}"
     elif args.action == "delete":
         out = api.preset_delete(args.name)

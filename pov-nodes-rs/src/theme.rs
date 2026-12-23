@@ -9,10 +9,11 @@ pub enum ThemeChoice {
 }
 
 impl ThemeChoice {
-    pub fn toggle(self) -> Self {
+    /// Nom enregistré dans les réglages.
+    pub fn code(self) -> &'static str {
         match self {
-            ThemeChoice::Clair => ThemeChoice::Fonce,
-            ThemeChoice::Fonce => ThemeChoice::Clair,
+            ThemeChoice::Clair => "clair",
+            ThemeChoice::Fonce => "fonce",
         }
     }
 

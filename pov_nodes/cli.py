@@ -138,12 +138,12 @@ def build_workflow(args, formats):
     bornes des briques, comme le CLI l'a toujours toléré."""
     spec = default_registry().get
     if args.ai:
-        matte = ("matte_ai", {"model": args.ai, "gpu": bool(args.gpu)})
+        matte = {"method": "ai", "model": args.ai, "gpu": bool(args.gpu)}
     elif args.bg:
-        matte = ("matte_color", spec("matte_color").clamp({
-            "color": "auto" if args.bg == "auto" else hex_color(args.bg),
+        matte = spec("matte").clamp({
+            "method": "simple", "color": "auto" if args.bg == "auto" else hex_color(args.bg),
             "tolerance": args.tol, "erode": args.erode,
-            "feather": args.feather}))
+            "feather": args.feather})
     else:
         matte = None
     if args.rect:
@@ -183,10 +183,13 @@ def convert(args):
 
     results = []
     for item in Executor().run(graph, on_event=on_event)["items"]:
+        # ordre historique du rapport : le PNG carré vient en dernier
+        written = sorted(item["written"], key=lambda p: p.endswith("px.png"))
         res = {"input": item["path"], "name": args.name or item["name"],
-               "status": "ok", "written": item["written"], "errors": []}
+               "status": "ok", "written": written, "errors": []}
         for notice in item["notices"]:
-            if notice["code"] == "ico_sizes_skipped":
+            if notice["code"] in ("ico_sizes_skipped", "icon_downscaled",
+                                  "source_kept"):
                 print(f"{item['path']} : {notice['message']}", file=sys.stderr)
         crop = item["nodes"].get("crop")
         if crop is not None:
@@ -224,6 +227,10 @@ def main(argv=None):
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    if args.base > 1024:
+        print("--base : une icône ne dépasse pas 1024 px, valeur ramenée à "
+              "1024", file=sys.stderr)
+        args.base = 1024
     with native_output_to_stderr() if args.ai else contextlib.nullcontext():
         results = convert(args)
 

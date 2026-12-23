@@ -9,9 +9,20 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+/// Version du format des documents que la fenêtre écrit. Les plus anciens
+/// lui arrivent déjà convertis par le moteur.
+pub const VERSION: u32 = 2;
+/// Pas de la grille sur laquelle les briques se posent : la moitié de
+/// l'écart entre deux points du fond.
+pub const GRID: f32 = 12.0;
 /// Écart entre deux briques posées automatiquement (unités du canevas).
-pub const STEP_X: f32 = 236.0;
-pub const STEP_Y: f32 = 214.0;
+pub const STEP_X: f32 = 240.0;
+pub const STEP_Y: f32 = 216.0;
+
+/// Position ramenée sur la grille.
+pub fn snap(p: [f32; 2]) -> [f32; 2] {
+    [(p[0] / GRID).round() * GRID, (p[1] / GRID).round() * GRID]
+}
 
 // ---------------------------------------------------------------- catalogue
 
@@ -37,6 +48,8 @@ pub struct ParamSpec {
     /// {autre réglage: valeurs} : n'agit que dans ces cas.
     #[serde(default)]
     pub when: HashMap<String, Vec<String>>,
+    /// Valeurs utilisables sur cette machine (modèles installés).
+    pub available: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -50,13 +63,33 @@ pub struct NodeSpec {
     pub outputs: Map<String, Value>,
     pub params: Vec<ParamSpec>,
     pub slow: bool,
+    /// {réglage: valeurs} : longue seulement dans ces cas.
+    #[serde(default)]
+    pub slow_when: HashMap<String, Vec<String>>,
     pub writes_files: bool,
+    /// Sait montrer une image (sa sortie, ou ce qu'elle écrirait).
+    #[serde(default)]
+    pub previews: bool,
     pub tags: Vec<String>,
 }
 
 impl NodeSpec {
+    pub fn shows_image(&self) -> bool {
+        self.previews || !self.outputs.is_empty()
+    }
+
     pub fn is_source(&self) -> bool {
         self.tags.iter().any(|t| t == "source")
+    }
+
+    /// Simple texte sur le canevas : ni lien, ni image, ni calcul.
+    pub fn is_note(&self) -> bool {
+        self.tags.iter().any(|t| t == "note")
+    }
+
+    /// Calcul long avec les réglages actuels de la brique ?
+    pub fn is_slow(&self, node: &Node) -> bool {
+        self.slow && node.matches(self, &self.slow_when)
     }
 
     pub fn param(&self, name: &str) -> Option<&ParamSpec> {
@@ -114,7 +147,12 @@ impl Node {
 
     /// Le réglage agit-il avec les autres valeurs actuelles ?
     pub fn applies(&self, spec: &NodeSpec, param: &ParamSpec) -> bool {
-        param.when.iter().all(|(other, values)| {
+        self.matches(spec, &param.when)
+    }
+
+    /// Les réglages cités ont-ils une des valeurs données ?
+    fn matches(&self, spec: &NodeSpec, wanted: &HashMap<String, Vec<String>>) -> bool {
+        wanted.iter().all(|(other, values)| {
             spec.param(other).is_none_or(|o| {
                 self.value(o)
                     .as_str()
@@ -157,11 +195,33 @@ impl Refusal {
     }
 }
 
+/// Ce qui prend la place d'une brique : une neuve, ou une déjà posée.
+#[derive(Clone, PartialEq, Debug)]
+pub enum With {
+    New(String),
+    Node(String),
+}
+
+/// Un réglage de l'ancienne brique a-t-il le même sens dans la nouvelle ?
+/// Entre briques différentes, un nombre du même nom peut vouloir dire autre
+/// chose (« tolérance » de couleur ou d'alpha) : il n'est pas repris.
+fn same_meaning(old: &ParamSpec, new: &ParamSpec, value: &Value, same_type: bool) -> bool {
+    old.kind == new.kind
+        && match new.kind.as_str() {
+            "enum" => new.open && same_type
+                || value.as_str().is_some_and(|v| new.choices.iter().any(|c| c == v)),
+            "string" | "dir" | "paths" | "bool" => true,
+            _ => same_type,
+        }
+}
+
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Doc {
     pub nodes: Vec<Node>,
     pub name: String,
     pub description: String,
+    /// Pictogramme, pour un document enregistré comme preset.
+    pub icon: String,
 }
 
 impl Doc {
@@ -189,6 +249,7 @@ impl Doc {
             nodes: Vec::new(),
             name: text("name"),
             description: text("description"),
+            icon: text("icon"),
         };
         let mut placed = 0;
         for (id, n) in raw {
@@ -244,7 +305,8 @@ impl Doc {
                 .and_then(Value::as_array)
                 .filter(|a| a.len() == 2)
                 .and_then(|a| Some([a[0].as_f64()? as f32, a[1].as_f64()? as f32]))
-                .filter(|p| p.iter().all(|c| c.is_finite()));
+                .filter(|p| p.iter().all(|c| c.is_finite()))
+                .map(snap);
             placed += usize::from(pos.is_some());
             doc.nodes.push(Node {
                 id: id.clone(),
@@ -262,7 +324,14 @@ impl Doc {
             return Err("boucle entre les briques".into());
         }
         if placed < doc.nodes.len() {
-            doc.arrange();
+            doc.arrange(catalog);
+            // les notes, sous les briques
+            let below = doc.nodes.iter().map(|n| n.pos[1]).fold(0.0, f32::max) + STEP_Y;
+            for n in doc.nodes.iter_mut() {
+                if catalog.get(&n.type_).is_some_and(NodeSpec::is_note) {
+                    n.pos = [0.0, below];
+                }
+            }
         }
         Ok(doc)
     }
@@ -303,8 +372,13 @@ impl Doc {
             nodes.insert(n.id.clone(), Value::Object(out));
         }
         let mut doc = Map::new();
-        doc.insert("version".into(), json!(1));
-        for (key, value) in [("name", &self.name), ("description", &self.description)] {
+        doc.insert("version".into(), json!(VERSION));
+        let about = [
+            ("name", &self.name),
+            ("description", &self.description),
+            ("icon", &self.icon),
+        ];
+        for (key, value) in about {
             if !value.is_empty() {
                 doc.insert(key.into(), json!(value));
             }
@@ -423,7 +497,7 @@ impl Doc {
             type_: type_.to_string(),
             params: Map::new(),
             links: BTreeMap::new(),
-            pos,
+            pos: snap(pos),
         });
         id
     }
@@ -432,7 +506,7 @@ impl Doc {
     pub fn duplicate(&mut self, id: &str) -> Option<String> {
         let mut copy = self.node(id)?.clone();
         copy.id = self.free_id(&copy.type_);
-        copy.pos = [copy.pos[0] + 24.0, copy.pos[1] + 40.0];
+        copy.pos = snap([copy.pos[0] + 2.0 * GRID, copy.pos[1] + 4.0 * GRID]);
         let new = copy.id.clone();
         self.nodes.push(copy);
         Some(new)
@@ -516,6 +590,56 @@ impl Doc {
         false
     }
 
+    /// Document où une brique en remplace une autre : même place, mêmes
+    /// liens, réglages communs repris. None si un des liens n'irait plus.
+    /// Une brique déjà posée quitte d'abord sa chaîne, qui se referme.
+    pub fn replace(&self, catalog: &Catalog, target: &str, with: &With) -> Option<(Doc, String)> {
+        let mut next = self.clone();
+        let id = match with {
+            With::New(type_) => next.add(type_, [0.0, 0.0]),
+            With::Node(id) => {
+                let mut node = next.node(id).filter(|_| id != target)?.clone();
+                next.remove(catalog, id);
+                node.links.clear();
+                next.nodes.push(node);
+                id.clone()
+            }
+        };
+        let old = next.node(target)?.clone();
+        let old_spec = catalog.get(&old.type_)?;
+        let spec = catalog.get(&next.node(&id)?.type_)?;
+        if old_spec.inputs.is_empty() && !spec.inputs.is_empty() {
+            return None; // une source ne peut céder sa place qu'à une source
+        }
+        for (port, link) in &old.links {
+            let ty = old_spec.inputs.get(port)?;
+            let taken = &next.node(&id)?.links;
+            let free = |p: &&String| spec.inputs.get(*p) == Some(ty) && !taken.contains_key(*p);
+            let to = Some(port).filter(free).or_else(|| spec.inputs.keys().find(free))?.clone();
+            next.connect(catalog, link.clone(), &id, &to).ok()?;
+        }
+        for (child, port) in next.children(target) {
+            if !next.link_from(catalog, &id, &child, &port) {
+                return None;
+            }
+        }
+        if matches!(with, With::New(_)) {
+            let same = old.type_ == spec.type_;
+            for p in &spec.params {
+                let value = old.params.get(&p.name).zip(old_spec.param(&p.name));
+                if let Some((v, _)) = value.filter(|(v, o)| same_meaning(o, p, v, same)) {
+                    next.node_mut(&id)?.params.insert(p.name.clone(), v.clone());
+                }
+            }
+        }
+        // même rang dans le document : l'ordre d'exécution ne bouge pas
+        let mut node = next.nodes.remove(next.nodes.iter().position(|n| n.id == id)?);
+        node.pos = old.pos;
+        let rank = next.nodes.iter().position(|n| n.id == target)?;
+        next.nodes[rank] = node;
+        Some((next, id))
+    }
+
     /// Relie `from` à la première entrée compatible de `to`.
     pub fn link_any(&mut self, catalog: &Catalog, from: &Link, to: &str) -> bool {
         let port = (|| {
@@ -588,12 +712,16 @@ impl Doc {
         Some(id)
     }
 
-    /// Range les briques en colonnes, de la source vers les sorties.
-    pub fn arrange(&mut self) {
+    /// Range les briques en colonnes, de la source vers les sorties. Les notes
+    /// restent où on les a mises.
+    pub fn arrange(&mut self, catalog: &Catalog) {
         let mut depth: HashMap<String, usize> = HashMap::new();
         let mut rows: HashMap<usize, usize> = HashMap::new();
         for id in self.order() {
             let Some(n) = self.node(&id) else { continue };
+            if catalog.get(&n.type_).is_some_and(NodeSpec::is_note) {
+                continue;
+            }
             let d = n
                 .links
                 .values()
@@ -696,6 +824,7 @@ pub mod tests {
         assert_eq!(doc.node("out").unwrap().pos, [2.0 * STEP_X, 0.0]);
         let v = doc.to_json(&c);
         assert_eq!(v["nodes"]["crop"]["in"], "src");
+        assert_eq!(v["version"], 2);
         let keys: Vec<_> = v["nodes"].as_object().unwrap().keys().collect();
         assert_eq!(keys, ["src", "crop", "out"]);
         assert_eq!(Doc::from_json(&v, &c).unwrap(), doc);
@@ -817,5 +946,100 @@ pub mod tests {
         assert_eq!(shown(n), ["mode", "padding"]);
         n.params.insert("mode".into(), json!("manual"));
         assert_eq!(shown(n), ["mode", "rect"]);
+    }
+
+    #[test]
+    fn nodes_sit_on_the_grid() {
+        assert_eq!(snap([5.0, 7.0]), [0.0, 12.0]);
+        assert_eq!(snap([-17.0, 18.5]), [-12.0, 24.0]);
+        let c = catalog();
+        let mut doc = Doc::from_json(
+            &json!({"nodes": {"a": {"type": "load", "ui": {"pos": [247, -6]}}}}),
+            &c,
+        )
+        .unwrap();
+        assert_eq!(doc.node("a").unwrap().pos, [252.0, -12.0]);
+        let id = doc.add("crop", [100.0, 31.0]);
+        assert_eq!(doc.node(&id).unwrap().pos, [96.0, 36.0]);
+        let copy = doc.duplicate(&id).unwrap();
+        assert_eq!(doc.node(&copy).unwrap().pos, [120.0, 84.0]);
+        doc.arrange(&c);
+        assert!(doc.nodes.iter().all(|n| snap(n.pos) == n.pos));
+    }
+
+    #[test]
+    fn replacing_keeps_place_links_and_common_settings() {
+        let c = catalog();
+        let mut doc = chain();
+        let extra = doc.add("save", [480.0, 216.0]);
+        doc.connect(&c, out("crop"), &extra, "image").unwrap();
+        let (next, id) = doc.replace(&c, "crop", &With::New("matte_ai".into())).unwrap();
+        assert_eq!(id, "matte_ai");
+        assert!(next.node("crop").is_none());
+        assert_eq!(next.node(&id).unwrap().pos, doc.node("crop").unwrap().pos);
+        assert_eq!(next.node(&id).unwrap().links["image"], out("src"));
+        assert_eq!(next.children(&id).len(), 2);
+        let ids: Vec<_> = next.nodes.iter().map(|n| n.id.as_str()).collect();
+        assert_eq!(ids, ["src", "matte_ai", "out", "save"]);
+        // une source garde ses images ; rien d'autre ne peut la remplacer
+        let (next, id) = doc.replace(&c, "src", &With::New("load".into())).unwrap();
+        assert_eq!(next.node(&id).unwrap().paths(), ["a.png"]);
+        assert!(doc.replace(&c, "src", &With::New("crop".into())).is_none());
+        // liens impossibles à reprendre
+        assert!(doc.replace(&c, "crop", &With::New("save".into())).is_none());
+        assert!(doc.replace(&c, "crop", &With::New("load".into())).is_none());
+        assert!(doc.replace(&c, "crop", &With::New("zzz".into())).is_none());
+        assert!(doc.replace(&c, "zzz", &With::New("crop".into())).is_none());
+        // plusieurs entrées : chaque lien garde le port du même nom
+        let mut two = doc.clone();
+        let b = two.add("blend", [0.0, 0.0]);
+        two.connect(&c, out("src"), &b, "b").unwrap();
+        let (next, id) = two.replace(&c, &b, &With::New("blend".into())).unwrap();
+        assert_eq!(next.node(&id).unwrap().links["b"], out("src"));
+    }
+
+    #[test]
+    fn replacing_with_a_node_already_there() {
+        let c = catalog();
+        // libre, avec ses propres réglages
+        let mut doc = chain();
+        let cut = doc.add("matte_ai", [0.0, 300.0]);
+        doc.node_mut(&cut).unwrap().params.insert("model".into(), json!("u2net"));
+        let (next, id) = doc.replace(&c, "crop", &With::Node(cut.clone())).unwrap();
+        assert_eq!(id, cut);
+        assert_eq!(next.order(), ["src", "matte_ai", "out"]);
+        assert_eq!(next.node(&cut).unwrap().params["model"], "u2net");
+        // prise ailleurs dans la même chaîne : la chaîne se referme
+        let mut doc = chain();
+        doc.add_after(&c, "matte_ai", "src").unwrap();
+        doc.add_after(&c, "crop", "crop").unwrap();
+        assert_eq!(doc.order(), ["src", "matte_ai", "crop", "crop-2", "out"]);
+        let (next, _) = doc.replace(&c, "crop-2", &With::Node("matte_ai".into())).unwrap();
+        assert_eq!(next.order(), ["src", "crop", "matte_ai", "out"]);
+        assert!(doc.replace(&c, "crop", &With::Node("crop".into())).is_none());
+        // refus : l'original n'a pas bougé
+        let before = doc.clone();
+        assert!(doc.replace(&c, "crop", &With::Node("out".into())).is_none());
+        assert_eq!(doc, before);
+    }
+
+    #[test]
+    fn numbers_are_not_carried_between_different_nodes() {
+        let v: Value = serde_json::from_str(include_str!("catalog.json")).unwrap();
+        let c = Catalog::from_value(&v["nodes"]).unwrap();
+        let mut doc = Doc::default();
+        let a = doc.add("matte", [0.0, 0.0]);
+        doc.node_mut(&a).unwrap().params.insert("tolerance".into(), json!(60));
+        let (next, id) = doc.replace(&c, &a, &With::New("crop".into())).unwrap();
+        assert!(next.node(&id).unwrap().params.is_empty());
+        let (next, id) = doc.replace(&c, &a, &With::New("matte".into())).unwrap();
+        assert_eq!(next.node(&id).unwrap().params["tolerance"], 60);
+        let s = doc.add("save", [0.0, 0.0]);
+        for (k, v) in [("dir", json!("d")), ("name", json!("n")), ("format", json!("png"))] {
+            doc.node_mut(&s).unwrap().params.insert(k.into(), v);
+        }
+        let (next, id) = doc.replace(&c, &s, &With::New("save_icon".into())).unwrap();
+        let p = &next.node(&id).unwrap().params;
+        assert_eq!((p.len(), &p["dir"], &p["name"]), (2, &json!("d"), &json!("n")));
     }
 }

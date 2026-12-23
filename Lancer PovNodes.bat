@@ -1,4 +1,4 @@
-@echo off
+@echo off
 rem Lance PovNodes : exe a la racine (paquet release) ou build local.
 if exist "%~dp0pov-nodes.exe" (
     start "" "%~dp0pov-nodes.exe"

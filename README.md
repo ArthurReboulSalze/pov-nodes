@@ -1,143 +1,58 @@
+> **🤖 AI agent? Start with [AGENTS.md](AGENTS.md)**: what Pov'Nodes does, how to drive it in one minute (MCP, CLI, JSONL), and everything it can do today.
+
 <div align="center">
 
-<img src="assets/icon.png" alt="Pov'Nodes" width="160">
+<img src="assets/icon.png" alt="Pov'Nodes" width="150">
 
 # Pov'Nodes
+
+**Image nodes, made simple.**
 
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue)
 ![python](https://img.shields.io/badge/Python-3.10%2B-informational)
 ![rust](https://img.shields.io/badge/Rust-1.95-informational)
 ![license](https://img.shields.io/badge/license-MIT-green)
 
-> **🤖 Agent or script? → [AGENTS.md](AGENTS.md)** — full documentation of
-> the CLI (`python -m pov_nodes.cli`, JSON report), the MCP server
-> (`python -m pov_nodes.mcp_server`) and the JSONL engine: workflows, flags,
-> protocol, guarantees, recipes.
-
-**Pov'Nodes** turns your PNGs into clean icons: **Windows ICO** (transparency
-guaranteed at every size), **macOS ICNS**, **Linux hicolor sets**, plus
-full-resolution and square PNGs — with background removal, cropping,
-resizing and batches, on a small **node canvas**: link the steps you need,
-see the result of each one, save the chain as a preset.
-
-<sub>Formerly Pov'Icon.</sub>
+[User guide](docs/GUIDE.md) · [For AI agents](AGENTS.md) · [Roadmap](ROADMAP.md) · [Download](https://github.com/ArthurReboulSalze/pov-nodes/releases/latest)
 
 </div>
 
-![The node canvas: load, AI cut-out, crop, save](assets/screenshot-workflow.png)
+![The node canvas: one picture cut out as an icon, and enlarged four times with AI](assets/screenshot-workflow.png)
 
-- **Background removal**: solid colour (colour + tolerance, colour picker,
-  contour erosion, feathering) or **AI** (rembg: BEN3, BiRefNet, ISNet,
-  U2-Net)
-- **Cropping**: automatic on transparent edges, or a rectangle you draw
-- **Workflows**: a chain of nodes (load, size, cut out, crop, save) with
-  branches — one image can be saved as an icon *and* as a half-size PNG.
-  Impossible links are refused, doubtful ones are flagged
-- **Presets**: save a workflow and reuse it; four are built in
-- **Batches**: drop several images, the workflow runs once per image
-- **Aspect ratio always preserved**: the image fits inside the icon's square,
-  centred — icons are never distorted
-- Light **Rust** UI (egui): light/dark themes, English / French / Spanish /
-  Italian
-- **100% local**: your images never leave the machine (the AI only downloads
-  its model weights once, to the user cache)
+Node editors are powerful, and usually a maze. Pov'Nodes keeps the good part,
+a few blocks you link together, and drops the rest: drop an image, link two or
+three nodes, see the result at every step, press **Run**.
 
-## How it works
+- **Cut out** a background, by colour or with AI
+- **Resize**, or enlarge with AI upscalers (Real-ESRGAN, UltraSharp…)
+- **Crop**, by hand or to the subject
+- **Save** as PNG, JPEG or WebP, or as real icons for Windows, macOS and Linux
+- **Presets** you make yourself, **notes** on the canvas, **batches** of images
+- **Everything runs on your machine.** No account, nothing uploaded
 
-Two layers: a light **Rust** GUI (egui/eframe) and a **Python engine**
-(`pov_nodes`, JSON-lines over stdio) doing the image work with Pillow / numpy /
-scipy / rembg. The GUI edits a workflow (a small JSON graph) and the engine
-runs it — the very same document the CLI and AI agents use. Every `.ico`
-entry is written as a 32-bit DIB + AND mask, so Windows honours alpha at
-**every** size — where Pillow-written ICOs break transparency below 256 px.
+And anything you can do with the mouse, an AI agent can do too: the app ships
+with an MCP server and a command line that use the very same workflows.
 
-## Install
+## Get it
 
-### Windows
+**Windows**: download `pov-nodes-windows.zip` from the
+[latest release](https://github.com/ArthurReboulSalze/pov-nodes/releases/latest),
+unzip it, run `Lancer PovNodes.bat`.
 
-1. Download `pov-nodes-windows.zip` from
-   [Releases](https://github.com/ArthurReboulSalze/pov-nodes/releases) and
-   unzip it wherever you like.
-2. Run `Lancer PovNodes.bat` (or `pov-nodes.exe`).
-3. You need **Python 3.10+** on the machine; on first launch the app checks
-   the dependencies and offers to install them with one click (`pip`).
-   Otherwise: `pip install -r requirements.txt`.
-
-> The executable is unsigned, so SmartScreen may warn you: pick
-> "More info" → "Run anyway".
-
-### Linux
-
-1. Download `pov-nodes-linux.tar.gz` from the Releases page, then:
-
-   ```sh
-   tar xzf pov-nodes-linux.tar.gz
-   cd pov-nodes
-   chmod +x pov-nodes
-   ./lancer-pov-nodes.sh        # or ./pov-nodes
-   ```
-
-2. Python side: `python3 -m pip install -r requirements.txt`
-   (the app checks and tells you what is missing).
-
-Python ≥ 3.10 required. Binaries are built for x86_64 (glibc ≥ 2.17).
-
-### From source
+**Linux** (x86-64): download `pov-nodes-linux.tar.gz`, then
 
 ```sh
-git clone https://github.com/ArthurReboulSalze/pov-nodes
-cd pov-nodes/pov-nodes-rs
-cargo build --release          # Rust 1.95, pinned via rust-toolchain.toml
-../Lancer\ PovNodes.bat         # or ./lancer-pov-nodes.sh
+tar xzf pov-nodes-linux.tar.gz && ./pov-nodes/lancer-pov-nodes.sh
 ```
 
-## Usage
+Python 3.10 or newer is needed. On first launch the app offers to install what
+it is missing, in one click. More in the [user guide](docs/GUIDE.md).
 
-1. Drop one (or several) images onto the window: they go into the **Load**
-   node
-2. Pick a preset, or build the chain yourself: **Add** a node, drag a link
-   from one dot to another (or to empty space to add the next node)
-3. Click a node to change its settings; each node shows its result. With
-   several images, the one picked in the Load list is the one previewed
-4. **Run** — every image goes through the workflow and the files are written
+## Where it is going
 
-Mouse wheel zooms, dragging the background pans, Ctrl+Z undoes. Your
-workflow is kept from one session to the next.
+Small, fast models run inside Pov'Nodes. For the big ones, it will drive tools
+that already do them well through MCP, starting with
+[WanGP](https://github.com/deepbeepmeep/Wan2GP) for images, video and sound,
+instead of rebuilding them. See the [roadmap](ROADMAP.md).
 
-The interface ships in English, French, Spanish and Italian (switch language
-in the bottom-right corner; French is the default on first launch).
-
-## AI models
-
-The first use of a model downloads its weights (~40–800 MB) to the user
-cache. **BEN3** is recommended; models run on CPU (GPU acceleration depends
-on the optional `onnxruntime-directml` package).
-
-## CLI
-
-The Python engine ships a command-line interface — handy for scripts and
-agents. Same pipeline as the GUI (background removal, cropping, all formats),
-fully local.
-
-```sh
-# convert one image, ICO only, written next to the input
-python -m pov_nodes.cli image.png
-
-# batch: several inputs, solid-colour background auto-detected, ICO + PNG
-python -m pov_nodes.cli img1.png img2.png --bg auto -f ico,img -o out/
-
-# AI cut-out (BEN3), square PNG at 512 px, machine-readable report
-python -m pov_nodes.cli art/*.png --ai ben3 -f ico,sq --base 512 --json
-```
-
-Formats: `ico`, `icns`, `png` (Linux hicolor set), `img` (full-resolution
-PNG), `sq` (square PNG at `--base`). The files are written by the same code
-as the GUI's, so transparency holds at every size, and
-non-square images are letterboxed — never stretched. With `--json` the CLI
-prints a machine-readable report (`ok_count`, `results[].written`, …) and
-exits 0 on success, 1 on partial failure, 2 on bad arguments. Progress and
-library notices go to stderr, so stdout stays parseable.
-
-## License
-
-[MIT](LICENSE) — © 2026 Arthur Reboul Salze
+<sub>[MIT](LICENSE) — © 2026 Arthur Reboul Salze. Formerly Pov'Icon.</sub>

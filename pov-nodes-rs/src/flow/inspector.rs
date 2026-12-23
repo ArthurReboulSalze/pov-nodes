@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use serde_json::{json, Value};
 
 use super::canvas::{fit_image, paint_checker, Action, Selection, ORANGE, RED};
-use super::model::{NodeSpec, ParamSpec};
+use super::model::{Doc, Node, NodeSpec, ParamSpec};
 use super::text::{self, t};
 use super::{FileStatus, FlowView, Mode};
 use crate::i18n::Lang;
@@ -18,6 +18,25 @@ pub struct Tools {
     pub pick: Option<String>,
     /// Coin de départ du rectangle en cours, en pixels de l'image.
     anchor: Option<[i32; 2]>,
+}
+
+/// La brique telle qu'elle est maintenant (réglages changés compris).
+fn node_now(doc: &Doc, id: &str, spec: &NodeSpec) -> Node {
+    doc.node(id).cloned().unwrap_or_else(|| Node {
+        id: id.into(),
+        type_: spec.type_.clone(),
+        params: Default::default(),
+        links: Default::default(),
+        pos: [0.0, 0.0],
+    })
+}
+
+/// Mode d'emploi, en quelques lignes.
+pub fn help(ui: &mut egui::Ui, lang: Lang) {
+    for line in [t(lang, "help_1"), t(lang, "help_2"), t(lang, "help_3"), t(lang, "help_4")] {
+        ui.add(egui::Label::new(egui::RichText::new(line).weak()).wrap());
+        ui.add_space(4.0);
+    }
 }
 
 fn rect_of(v: &Value) -> Option<[i32; 4]> {
@@ -63,9 +82,8 @@ impl FlowView {
     pub(super) fn inspector(&mut self, ui: &mut egui::Ui, lang: Lang) -> Vec<Action> {
         let mut actions = Vec::new();
         let chosen = self
-            .selected
+            .inspected
             .as_ref()
-            .and_then(Selection::node)
             .and_then(|id| self.doc.node(id))
             .map(|n| (n.id.clone(), n.type_.clone()));
         let spec = chosen
@@ -78,8 +96,10 @@ impl FlowView {
         ui.heading(text::node_title(lang, &spec));
         ui.add(egui::Label::new(egui::RichText::new(text::node_help(lang, &spec)).weak()).wrap());
         ui.add_space(6.0);
-        self.large_preview(ui, lang, &id);
-        ui.add_space(6.0);
+        if !spec.is_note() {
+            self.large_preview(ui, lang, &id);
+            ui.add_space(6.0);
+        }
 
         let Some(mut node) = self.doc.node(&id).cloned() else { return actions };
         for p in &spec.params {
@@ -101,7 +121,7 @@ impl FlowView {
             }
         }
 
-        if spec.slow {
+        if spec.is_slow(&node_now(&self.doc, &id, &spec)) {
             let ready = self.doc.ready(&id, &self.catalog) && self.mode == Mode::Idle;
             let button = egui::Button::new(t(lang, "extract"));
             if ui
@@ -154,15 +174,7 @@ impl FlowView {
             ui.strong(t(lang, "problems"));
             let mut go = None;
             for i in &self.issues {
-                let name = i
-                    .node
-                    .as_ref()
-                    .and_then(|id| self.doc.node(id))
-                    .and_then(|n| self.catalog.get(&n.type_))
-                    .map(|s| format!("{} : ", text::node_title(lang, s)))
-                    .unwrap_or_default();
-                let words = text::issue(lang, &i.code, &i.message);
-                let label = egui::RichText::new(format!("{name}{words}"))
+                let label = egui::RichText::new(self.issue_text(lang, i))
                     .color(if i.blocking { RED } else { ORANGE });
                 let resp = ui.add(egui::Label::new(label).wrap().sense(Sense::click()));
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -174,10 +186,7 @@ impl FlowView {
             }
         }
         ui.add_space(12.0);
-        for line in [t(lang, "help_1"), t(lang, "help_2"), t(lang, "help_3")] {
-            ui.add(egui::Label::new(egui::RichText::new(line).weak()).wrap());
-            ui.add_space(4.0);
-        }
+        help(ui, lang);
     }
 
     fn large_preview(&mut self, ui: &mut egui::Ui, lang: Lang, id: &str) {
@@ -339,21 +348,28 @@ impl FlowView {
             "enum" => {
                 let mut now = value.as_str().unwrap_or("").to_string();
                 hint(ui.label(label));
+                // modèles : seulement ceux qui sont sur cette machine
+                let choices = p.available.as_ref().unwrap_or(&p.choices);
+                if choices.is_empty() {
+                    let words = egui::RichText::new(t(lang, "no_model")).color(ORANGE);
+                    ui.add(egui::Label::new(words).wrap());
+                    return value;
+                }
                 egui::ComboBox::from_id_salt("enum")
                     .width(ui.available_width() - 8.0)
                     .selected_text(text::choice_label(lang, &spec.type_, &now))
                     .show_ui(ui, |ui| {
-                        for c in &p.choices {
+                        for c in choices {
                             let name = text::choice_label(lang, &spec.type_, c);
                             ui.selectable_value(&mut now, c.clone(), name);
                         }
-                        let free = p.open && p.choices.contains(&now);
+                        let free = p.open && p.available.is_none() && choices.contains(&now);
                         if free && ui.selectable_label(false, t(lang, "other")).clicked() {
                             now.clear();
                         }
                     });
                 // liste ouverte : une valeur hors catalogue se tape à la main
-                if p.open && !p.choices.contains(&now) {
+                if p.open && p.available.is_none() && !choices.contains(&now) {
                     ui.add(egui::TextEdit::singleline(&mut now).desired_width(f32::INFINITY));
                 }
                 json!(now)
@@ -426,19 +442,35 @@ impl FlowView {
             "dir" => {
                 let mut s = value.as_str().unwrap_or("").to_string();
                 hint(ui.label(label));
-                ui.horizontal(|ui| {
-                    let w = ui.available_width() - 34.0;
-                    ui.add(
-                        egui::TextEdit::singleline(&mut s)
-                            .hint_text(t(lang, "next_to_source"))
-                            .desired_width(w),
-                    );
+                // le bouton d'abord, le champ prend ce qui reste : une rangée
+                // plus large que le panneau le ferait grandir à chaque image
+                let row = egui::Layout::right_to_left(egui::Align::Center);
+                let size = Vec2::new(ui.available_width(), ui.spacing().interact_size.y);
+                ui.allocate_ui_with_layout(size, row, |ui| {
                     if ui.button("…").clicked() {
                         if let Some(d) = rfd::FileDialog::new().pick_folder() {
                             s = d.display().to_string();
                         }
                     }
+                    ui.add(
+                        egui::TextEdit::singleline(&mut s)
+                            .hint_text(t(lang, "next_to_source"))
+                            .desired_width(f32::INFINITY),
+                    );
                 });
+                json!(s)
+            }
+            "text" => {
+                let mut s = value.as_str().unwrap_or("").to_string();
+                let edit = egui::TextEdit::multiline(&mut s)
+                    .hint_text(t(lang, "note_empty"))
+                    .desired_rows(8)
+                    .desired_width(f32::INFINITY);
+                let resp = ui.add(edit);
+                if self.write_in.as_deref() == Some(id) {
+                    resp.request_focus();
+                    self.write_in = None;
+                }
                 json!(s)
             }
             "paths" => self.files(ui, lang, p, value, id),

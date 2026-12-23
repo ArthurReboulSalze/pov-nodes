@@ -12,7 +12,7 @@ use image::RgbaImage;
 use serde_json::json;
 
 use crate::engine::{self, Engine, PyMsg};
-use crate::flow::{Demand, FlowView};
+use crate::flow::{self, t, Demand, FlowView};
 use crate::i18n::{self, Lang};
 use crate::state::{session_path, Config};
 use crate::theme::ThemeChoice;
@@ -27,6 +27,8 @@ enum PyState {
 
 pub struct PovNodesApp {
     flow: FlowView,
+    /// Disposition telle qu'elle est enregistrée.
+    layout_saved: Layout,
     engine: Option<Engine>,
     theme: ThemeChoice,
     lang: Lang,
@@ -36,13 +38,22 @@ pub struct PovNodesApp {
     py_tx: Sender<PyMsg>,
 }
 
+/// Ce qui se règle à la main dans la vue et se retrouve à la réouverture :
+/// volet déplié, sa hauteur, panneau de droite automatique.
+type Layout = (bool, Option<f32>, bool);
+
+fn layout(flow: &FlowView) -> Layout {
+    (flow.palette_open, flow.palette_height, flow.panel_auto)
+}
+
 /// Workflow d'une première ouverture : image déjà détourée -> icône + PNG.
 fn default_workflow(dir: &str) -> serde_json::Value {
-    json!({"version": 1, "nodes": {
+    json!({"version": 2, "nodes": {
         "load": {"type": "load", "params": {"paths": []}},
         "crop": {"type": "crop", "params": {"mode": "auto"}, "in": "load"},
-        "save": {"type": "save", "in": "crop",
-                 "params": {"formats": ["ico", "png"], "dir": dir}},
+        "icon": {"type": "save_icon", "in": "crop",
+                 "params": {"formats": ["ico"], "dir": dir}},
+        "save": {"type": "save", "in": "crop", "params": {"dir": dir}},
     }})
 }
 
@@ -66,8 +77,13 @@ impl PovNodesApp {
         // le dossier d'export choisi avec les versions précédentes reste
         // celui des fichiers écrits
         let start = default_workflow(config.dest.as_deref().unwrap_or(""));
+        let mut flow = FlowView::new(Some(session_path()), start);
+        flow.palette_open = config.palette.unwrap_or(true);
+        flow.palette_height = config.palette_height.filter(|h| h.is_finite());
+        flow.panel_auto = config.panel.as_deref() != Some("fixe");
         PovNodesApp {
-            flow: FlowView::new(Some(session_path()), start),
+            layout_saved: layout(&flow),
+            flow,
             engine: None,
             theme,
             lang,
@@ -162,54 +178,78 @@ impl PovNodesApp {
         }
     }
 
-    /// Barre du bas : dernier retour de la vue, langue, thème.
-    fn status_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let s = i18n::strings(self.lang);
+    /// Barre du bas : dernier retour de la vue, et état du workflow.
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 // court dans la barre, détail au survol
-                if let Some((note, detail, color)) = self.flow.note.as_ref() {
+                let say = |ui: &mut egui::Ui, (note, detail, color): &(String, Option<String>, Color32)| {
                     let resp = ui.label(egui::RichText::new(note).color(*color).strong());
                     if let Some(detail) = detail {
                         resp.on_hover_text(detail.clone());
                     }
+                };
+                ui.set_min_height(ui.spacing().interact_size.y);
+                if let Some(note) = self.flow.note.as_ref() {
+                    say(ui, note);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let theme_label = match self.theme {
-                        ThemeChoice::Clair => s.theme_to_light,
-                        ThemeChoice::Fonce => s.theme_to_dark,
-                    };
-                    if ui.button(theme_label).clicked() {
-                        self.theme = self.theme.toggle();
-                        self.theme.apply(ctx);
-                        let mut config = Config::load();
-                        config.theme = Some(match self.theme {
-                            ThemeChoice::Clair => "clair".into(),
-                            ThemeChoice::Fonce => "fonce".into(),
-                        });
-                        config.save();
-                    }
-                    let before = self.lang;
-                    egui::ComboBox::from_id_salt("lang")
-                        .selected_text(self.lang.display())
-                        .width(118.0)
-                        .show_ui(ui, |ui| {
-                            for l in Lang::ALL {
-                                ui.selectable_value(&mut self.lang, l, l.display());
-                            }
-                        });
-                    if self.lang != before {
-                        let title = i18n::strings(self.lang).title.to_string();
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
-                        let mut config = Config::load();
-                        config.lang = Some(self.lang.code().into());
-                        config.save();
+                    if let Some(status) = self.flow.status(self.lang) {
+                        say(ui, &status);
                     }
                 });
             });
             ui.add_space(4.0);
         });
+    }
+
+    /// Panneau d'options : langue, thème, panneau de réglages, mode d'emploi.
+    fn options(&mut self, ctx: &egui::Context) {
+        if !self.flow.options_open {
+            return;
+        }
+        let lang = self.lang;
+        let (before_lang, before_theme) = (self.lang, self.theme);
+        let modal = egui::Modal::new(egui::Id::unique("options")).show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.heading(t(lang, "options"));
+            ui.add_space(8.0);
+            ui.strong(t(lang, "language"));
+            ui.horizontal_wrapped(|ui| {
+                for l in Lang::ALL {
+                    ui.selectable_value(&mut self.lang, l, l.display());
+                }
+            });
+            ui.add_space(8.0);
+            ui.strong(t(lang, "theme"));
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.theme, ThemeChoice::Fonce, t(lang, "dark"));
+                ui.selectable_value(&mut self.theme, ThemeChoice::Clair, t(lang, "light"));
+            });
+            ui.add_space(8.0);
+            ui.strong(t(lang, "side_panel"));
+            ui.radio_value(&mut self.flow.panel_auto, true, t(lang, "panel_auto"));
+            ui.radio_value(&mut self.flow.panel_auto, false, t(lang, "panel_fixed"));
+            ui.add_space(12.0);
+            ui.strong(t(lang, "how_to"));
+            flow::help(ui, lang);
+            ui.add_space(8.0);
+            ui.button(t(lang, "close")).clicked()
+        });
+        if modal.inner || modal.should_close() {
+            self.flow.options_open = false;
+        }
+        if (self.lang, self.theme) == (before_lang, before_theme) {
+            return;
+        }
+        self.theme.apply(ctx);
+        let title = i18n::strings(self.lang).title.to_string();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        let mut config = Config::load();
+        config.lang = Some(self.lang.code().into());
+        config.theme = Some(self.theme.code().into());
+        config.save();
     }
 }
 
@@ -240,7 +280,8 @@ impl eframe::App for PovNodesApp {
             }
         }
 
-        self.status_bar(ui, &ctx);
+        self.status_bar(ui);
+        self.options(&ctx);
         let python_ok = self.python_state == PyState::Ok;
         if !python_ok && !self.flow.ready() {
             // rien à montrer tant que le moteur n'a pas donné ses briques
@@ -257,6 +298,15 @@ impl eframe::App for PovNodesApp {
                     }
                 }
             }
+        }
+        let now = layout(&self.flow);
+        if now != self.layout_saved && !ctx.input(|i| i.pointer.any_down()) {
+            self.layout_saved = now;
+            let mut config = Config::load();
+            config.palette = Some(now.0);
+            config.palette_height = now.1;
+            config.panel = Some(if now.2 { "auto" } else { "fixe" }.into());
+            config.save();
         }
         ctx.request_repaint_after(Duration::from_millis(100));
     }

@@ -16,17 +16,30 @@ pub const PYTHON_DEPS: &[&str] = &["pillow", "numpy", "scipy", "rembg", "onnxrun
 /// Chemin du journal du moteur (stderr de pov_nodes.server) : sans lui, un
 /// crash natif partirait sans trace.
 fn log_path() -> PathBuf {
-    let base = std::env::var("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| std::env::temp_dir());
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        let data = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty());
+        data.map(PathBuf::from).or_else(|| home().map(|h| h.join(".local/share")))
+    };
+    let base = base.unwrap_or_else(std::env::temp_dir);
     let dir = base.join("PovNodes");
     let _ = std::fs::create_dir_all(&dir);
     dir.join("moteur.log")
 }
 
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME").filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
 /// Tue les serveurs orphelins d'une session précédente : un python
 /// `pov_nodes.server` dont le parent est mort ne sert plus à rien et peut
-/// garder des fichiers ouverts. Asynchrone, sans fenêtre.
+/// garder des fichiers ouverts. Asynchrone, sans fenêtre. Inutile hors de
+/// Windows : le serveur s'y arrête dès que son entrée se ferme.
+#[cfg(not(windows))]
+pub fn cleanup_orphans() {}
+
+#[cfg(windows)]
 pub fn cleanup_orphans() {
     std::thread::spawn(|| {
         let script = concat!(
@@ -83,7 +96,7 @@ impl Engine {
     pub fn spawn() -> Result<Engine, String> {
         let package_root = find_package_root()
             .ok_or("dossier pov_nodes introuvable autour de l'exécutable")?;
-        let python = std::env::var("POV_NODES_PYTHON").unwrap_or_else(|_| "python".into());
+        let python = python_bin();
         use std::io::Write as _;
         let mut log = std::fs::OpenOptions::new()
             .create(true)
@@ -191,8 +204,45 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-fn python_bin() -> String {
-    std::env::var("POV_NODES_PYTHON").unwrap_or_else(|_| "python".into())
+/// Python à utiliser : celui de POV_NODES_PYTHON ; hors de Windows,
+/// l'environnement que l'application s'est installé, sinon `python3` (la
+/// commande `python` n'existe pas sur Ubuntu ni Debian).
+fn python_bin() -> PathBuf {
+    if let Some(p) = std::env::var_os("POV_NODES_PYTHON").filter(|v| !v.is_empty()) {
+        return p.into();
+    }
+    if cfg!(windows) {
+        return "python".into();
+    }
+    own_env()
+        .map(|e| e.join("bin/python"))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| "python3".into())
+}
+
+/// Environnement Python propre à l'application (Linux) : les distributions
+/// récentes refusent `pip install` dans le Python du système.
+fn own_env() -> Option<PathBuf> {
+    home().map(|h| h.join(".pov-nodes").join("venv"))
+}
+
+/// Crée cet environnement s'il manque ; rend le Python où installer.
+fn prepare_env() -> Result<PathBuf, String> {
+    let chosen = std::env::var_os("POV_NODES_PYTHON").is_some();
+    let Some(env) = own_env().filter(|_| !cfg!(windows) && !chosen) else {
+        return Ok(python_bin());
+    };
+    let python = env.join("bin/python");
+    let out = Command::new("python3")
+        .args(["-m", "venv"])
+        .arg(&env)
+        .output()
+        .map_err(|e| format!("python3 : {e}"))?;
+    if out.status.success() && python.is_file() {
+        return Ok(python);
+    }
+    let _ = std::fs::remove_dir_all(&env); // jamais d'environnement à moitié fait
+    Err("venv : le module « venv » manque (sudo apt install python3-venv)".into())
 }
 
 /// Vérifie (bloquant, ~2-4 s : importer rembg charge onnxruntime) que Python
@@ -237,7 +287,14 @@ pub fn spawn_check(tx: std::sync::mpsc::Sender<PyMsg>) {
 /// Installe les dépendances via pip (thread), puis renvoie le résultat.
 pub fn spawn_install(tx: std::sync::mpsc::Sender<PyMsg>) {
     std::thread::spawn(move || {
-        let mut cmd = Command::new(python_bin());
+        let python = match prepare_env() {
+            Ok(p) => p,
+            Err(e) => {
+                tx.send(PyMsg::Installed(Err(e))).ok();
+                return;
+            }
+        };
+        let mut cmd = Command::new(python);
         cmd.args(["-m", "pip", "install", "--quiet"])
             .args(PYTHON_DEPS.iter().copied())
             .stdout(Stdio::null())

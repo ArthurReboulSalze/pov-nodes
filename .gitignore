@@ -17,3 +17,6 @@ sortie*/
 # OS
 .DS_Store
 Thumbs.db
+
+# Archives de publication
+/dist/

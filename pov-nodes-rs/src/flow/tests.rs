@@ -14,6 +14,7 @@ struct Bench {
     flow: FlowView,
     time: f64,
     demands: Vec<Demand>,
+    size: Vec2,
 }
 
 fn at(p: Pos2) -> Event {
@@ -28,9 +29,16 @@ impl Bench {
     /// Vue prête : catalogue reçu, chaîne src → crop → out affichée.
     fn new() -> Bench {
         let flow = FlowView::new(None, chain().to_json(&catalog()));
-        let mut b = Bench { ctx: egui::Context::default(), flow, time: 0.0, demands: vec![] };
+        let mut b = Bench {
+            ctx: egui::Context::default(),
+            flow,
+            time: 0.0,
+            demands: vec![],
+            size: Vec2::new(1200.0, 700.0),
+        };
         b.flow.catalog = catalog();
-        b.flow.first_document(L);
+        let first = b.flow.initial.take().unwrap();
+        b.flow.start_with(L, &first);
         b.flow.engine_up = true;
         b.frame(vec![]);
         b.frame(vec![]);
@@ -40,7 +48,7 @@ impl Bench {
     fn frame(&mut self, events: Vec<Event>) {
         self.time += 0.05;
         let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 700.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             time: Some(self.time),
             events,
             ..Default::default()
@@ -74,6 +82,30 @@ impl Bench {
         self.frame(vec![button(b, PointerButton::Primary, false)]);
         self.frame(vec![]);
         self.frame(vec![]);
+    }
+
+    fn wait(&mut self, seconds: f64) {
+        let end = self.time + seconds;
+        while self.time < end {
+            self.frame(vec![]);
+        }
+    }
+
+    /// Glisse de a vers b, attend au-dessus, puis lâche.
+    fn drag_and_hold(&mut self, a: Pos2, b: Pos2, seconds: f64) {
+        self.frame(vec![at(a)]);
+        self.frame(vec![button(a, PointerButton::Primary, true)]);
+        for i in 1..=4 {
+            self.frame(vec![at(a + (b - a) * (i as f32 / 4.0))]);
+        }
+        self.wait(seconds);
+        self.frame(vec![button(b, PointerButton::Primary, false)]);
+        self.wait(0.15);
+    }
+
+    fn rect(&self, id: &str) -> Rect {
+        let f = &self.flow;
+        f.canvas.node_rect(&f.doc, &f.catalog, id).unwrap()
     }
 
     fn port(&self, id: &str, port: &str, output: bool) -> Pos2 {
@@ -133,7 +165,10 @@ fn moving_a_node_is_one_undo_step() {
     b.drag(p, p + Vec2::new(60.0, 90.0));
     let moved = b.flow.doc.node("crop").unwrap().pos;
     let z = b.flow.canvas.zoom;
-    assert!((moved[0] - before.node("crop").unwrap().pos[0] - 60.0 / z).abs() < 1.0);
+    // au plus près du geste, mais sur la grille
+    let wanted = before.node("crop").unwrap().pos[0] + 60.0 / z;
+    assert!((moved[0] - wanted).abs() <= model::GRID / 2.0 + 0.5);
+    assert_eq!(model::snap(moved), moved);
     assert_eq!(b.flow.undo.len(), 1);
     assert_eq!(b.flow.selected, Some(Selection::Node("crop".into())));
     b.key(Key::Z, Modifiers::COMMAND);
@@ -400,7 +435,8 @@ fn work_is_kept_between_two_sessions() {
     let open = || {
         let mut f = FlowView::new(Some(path.clone()), chain().to_json(&catalog()));
         f.catalog = catalog();
-        f.first_document(L);
+        let first = f.initial.take().unwrap();
+        f.start_with(L, &first);
         f
     };
     let mut f = open();
@@ -469,16 +505,443 @@ fn previews_follow_the_chosen_file_and_runs_take_them_all() {
     assert_eq!(b.flow.shown_file("src").as_deref(), Some("a.png"));
 }
 
+fn tile(b: &Bench, type_: &str) -> Pos2 {
+    b.ctx.read_response(tile_id(type_)).unwrap().rect.center()
+}
+
 #[test]
-fn the_toolbar_menu_adds_after_the_chosen_node() {
+fn the_palette_adds_by_click_or_by_drag() {
     let mut b = Bench::new();
     let p = b.head("src");
     b.click(p, PointerButton::Primary);
-    b.click(Pos2::new(45.0, 17.0), PointerButton::Primary); // « Ajouter »
-    b.frame(vec![]);
-    b.frame(vec![]);
-    // deuxième ligne du menu : la deuxième brique du catalogue
-    b.click(Pos2::new(70.0, 68.0), PointerButton::Primary);
+    // clic : à la suite de la brique choisie
+    let p = tile(&b, "matte_ai");
+    b.click(p, PointerButton::Primary);
     assert_eq!(b.flow.doc.order(), ["src", "matte_ai", "crop", "out"]);
     assert_eq!(b.flow.selected, Some(Selection::Node("matte_ai".into())));
+    // glisser dans le vide : posée là, sur la grille, sans lien
+    b.flow.canvas.fit();
+    b.frame(vec![]);
+    b.frame(vec![]);
+    let empty = b.flow.canvas.rect.left_top() + Vec2::new(120.0, 60.0);
+    let from = tile(&b, "save");
+    b.drag(from, empty);
+    let new = b.flow.doc.node("save").expect("brique posée");
+    assert!(new.links.is_empty());
+    assert_eq!(model::snap(new.pos), new.pos);
+    let at = b.flow.canvas.to_screen(new.pos);
+    assert!(at.distance(empty) < 130.0, "{at:?}");
+    assert_eq!(b.flow.selected, Some(Selection::Node("save".into())));
+    // glisser sur un lien : elle s'y insère
+    let (a, z) = (b.port("crop", "image", true), b.port("out", "image", false));
+    let from = tile(&b, "matte_ai");
+    b.drag(from, a + (z - a) / 2.0);
+    assert_eq!(b.flow.doc.node("out").unwrap().links["image"].node, "matte_ai-2");
+    // lâchée hors du canevas : rien
+    let count = b.flow.doc.nodes.len();
+    let from = tile(&b, "crop");
+    b.drag(from, tile(&b, "load"));
+    assert_eq!(b.flow.doc.nodes.len(), count);
+    // volet replié : plus de cases
+    b.flow.palette_open = false;
+    b.wait(0.4);
+    assert!(b.ctx.read_response(tile_id("crop")).is_none());
+}
+
+/// Le vrai catalogue du moteur (tenu à jour par un test Python).
+fn real_catalog() -> Catalog {
+    let v: Value = serde_json::from_str(include_str!("catalog.json")).unwrap();
+    Catalog::from_value(&v["nodes"]).unwrap()
+}
+
+#[test]
+fn the_side_panel_keeps_its_width_whatever_is_selected() {
+    let mut b = Bench::new();
+    b.flow.catalog = real_catalog();
+    b.flow.doc = Doc::default();
+    let types: Vec<String> = b.flow.catalog.0.iter().map(|s| s.type_.clone()).collect();
+    for (i, t) in types.iter().enumerate() {
+        b.flow.doc.add(t, [i as f32 * 240.0, 0.0]);
+    }
+    b.flow.selected = None;
+    b.flow.panel_auto = false;
+    for _ in 0..10 {
+        b.frame(vec![]);
+    }
+    let width = b.flow.inspector_width;
+    assert!(width > 250.0);
+    for t in &types {
+        b.flow.selected = Some(Selection::Node(t.clone()));
+        for _ in 0..30 {
+            b.frame(vec![]);
+        }
+        assert_eq!(b.flow.inspector_width, width, "brique {t}");
+        // et le contenu ne s'étire pas avec la hauteur de la fenêtre
+        let height = b.flow.inspector_height;
+        b.size.y = 1500.0;
+        b.frame(vec![]);
+        b.frame(vec![]);
+        assert_eq!(b.flow.inspector_height, height, "brique {t}");
+        b.size.y = 700.0;
+    }
+}
+
+#[test]
+fn saving_nodes_show_what_they_would_write() {
+    let mut b = Bench::new();
+    b.flow.catalog = real_catalog();
+    let doc = json!({"version": 2, "nodes": {
+        "load": {"type": "load", "params": {"paths": ["a.png"]}},
+        "icon": {"type": "save_icon", "in": "load"}}});
+    b.flow.doc = Doc::from_json(&doc, &b.flow.catalog).unwrap();
+    let image = json!({"ok": true, "pending": false, "size": [8, 4], "png_b64": png()});
+    let all = b.poll();
+    b.reply(op(&all, "preview"), image.clone());
+    let all = b.poll();
+    let ask = op(&all, "preview").clone();
+    assert_eq!(ask["node"], "icon");
+    let mut said = image;
+    said["notices"] = json!([{"code": "icon_downscaled", "node": "icon", "message": "réduite"}]);
+    b.reply(&ask, said);
+    b.frame(vec![]);
+    assert_eq!(ask["workflow"]["version"], 2, "sinon le moteur le reprendrait comme ancien");
+    let view = &b.flow.views["icon"];
+    assert!(view.image.is_some());
+    assert_eq!(view.issues, [(false, "réduite".to_string())]);
+    // un graphe refusé : l'erreur va sur la brique que la validation nomme
+    b.flow.doc.node_mut("icon").unwrap().params.insert("size".into(), json!(9999));
+    let all = b.poll();
+    let refused = json!({"ok": false, "error": "icon : size hors bornes",
+                         "errors": [{"node": "icon", "code": "bad_param"}]});
+    b.reply(op(&all, "preview"), refused);
+    b.frame(vec![]);
+    assert!(b.flow.views["load"].error.is_none());
+    assert!(b.flow.views["icon"].error.is_some());
+    // choisie, elle montre sa propre image en grand
+    assert_eq!(b.flow.preview_node("icon").as_deref(), Some("icon"));
+}
+
+#[test]
+fn documents_are_opened_through_the_engine() {
+    let old = json!({"version": 1, "nodes": {"load": {"type": "load"},
+        "save": {"type": "save", "in": "load", "params": {"formats": ["ico"]}}}});
+    let mut flow = FlowView::new(None, old.clone());
+    let ctx = egui::Context::default();
+    let all = flow.poll(true);
+    for name in ["nodes", "presets", "icons"] {
+        op(&all, name);
+    }
+    let catalog: Value = serde_json::from_str(include_str!("catalog.json")).unwrap();
+    let mut nodes = catalog.clone();
+    nodes["id"] = op(&all, "nodes")["id"].clone();
+    assert!(flow.handle(&ctx, L, &nodes));
+    let ask = op(&flow.poll(true), "upgrade").clone();
+    assert_eq!(ask["workflow"], old);
+    assert!(flow.doc.nodes.is_empty(), "rien n'est ouvert avant la réponse");
+    let new = json!({"version": 2, "nodes": {"load": {"type": "load"},
+        "save": {"type": "save_icon", "in": "load", "params": {"formats": ["ico"]}}}});
+    flow.handle(&ctx, L, &json!({"ok": true, "workflow": new, "id": ask["id"]}));
+    assert_eq!(flow.doc.node("save").unwrap().type_, "save_icon");
+    assert!(flow.undo.is_empty(), "le premier document n'est pas une étape à annuler");
+    // un pictogramme abîmé est ignoré, les autres sont gardés
+    let icons = json!({"ok": true, "id": op(&all, "icons")["id"],
+                       "icons": {"load": png(), "crop": "zzz", "x": 3},
+                       "preset_icons": {"star": png()}});
+    assert!(flow.handle(&ctx, L, &icons));
+    assert_eq!((flow.icons.len(), flow.preset_icons.len()), (1, 1));
+}
+
+#[test]
+fn holding_a_node_over_another_replaces_it() {
+    let mut b = Bench::new();
+    let before = b.flow.doc.clone();
+    // trop court : la brique est posée, rien n'est remplacé
+    let (from, over) = (tile(&b, "matte_ai"), b.rect("crop").center());
+    b.drag_and_hold(from, over, 0.1);
+    assert_eq!(b.flow.doc.nodes.len(), 4);
+    assert!(b.flow.doc.node("crop").is_some());
+    b.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(b.flow.doc, before);
+    // assez long : elle prend sa place et ses liens
+    let (from, over) = (tile(&b, "matte_ai"), b.rect("crop").center());
+    b.drag_and_hold(from, over, 0.7);
+    assert_eq!(b.flow.doc.order(), ["src", "matte_ai", "out"]);
+    assert_eq!(b.flow.doc.node("matte_ai").unwrap().pos, before.node("crop").unwrap().pos);
+    assert_eq!(b.flow.selected, Some(Selection::Node("matte_ai".into())));
+    b.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(b.flow.doc, before, "un seul Annuler suffit");
+    // remplacement impossible : la source reste, même en attendant
+    let (from, over) = (tile(&b, "crop"), b.rect("src").center());
+    b.drag_and_hold(from, over, 0.7);
+    assert!(b.flow.doc.node("src").is_some());
+    assert_eq!(b.flow.doc.node("crop").unwrap().links["image"].node, "src");
+}
+
+#[test]
+fn a_node_already_on_the_canvas_can_replace_another() {
+    let mut b = Bench::new();
+    b.flow.doc.add("matte_ai", [0.0, 300.0]);
+    b.flow.canvas.fit();
+    b.wait(0.2);
+    let (from, over) = (b.head("matte_ai"), b.rect("crop").center());
+    b.drag_and_hold(from, over, 0.7);
+    assert_eq!(b.flow.doc.order(), ["src", "matte_ai", "out"]);
+    // passer au-dessus sans s'arrêter ne remplace rien
+    let before = b.flow.doc.nodes.len();
+    let from = b.head("matte_ai");
+    b.drag(from, from + Vec2::new(0.0, 200.0));
+    assert_eq!(b.flow.doc.nodes.len(), before);
+}
+
+#[test]
+fn the_side_panel_follows_clicks() {
+    let mut b = Bench::new();
+    b.wait(0.4);
+    assert_eq!(b.flow.inspector_width, 0.0, "rangé au départ");
+    // déplacer une brique ne le fait pas surgir
+    let p = b.head("crop");
+    b.drag(p, p + Vec2::new(0.0, 60.0));
+    b.wait(0.4);
+    assert_eq!(b.flow.inspector_width, 0.0);
+    // clic sur la brique la plus à droite : il sort, sans la recouvrir
+    let p = b.head("out");
+    let origin = b.flow.canvas.origin;
+    b.click(p, PointerButton::Primary);
+    b.wait(0.7);
+    assert_eq!(b.flow.inspector_width, 340.0);
+    assert!(b.rect("out").right() <= b.flow.canvas.rect.right());
+    assert_eq!(b.flow.palette_rect.width(), 1200.0, "le volet ne bouge pas");
+    assert!(b.flow.canvas.origin.x > origin.x + 10.0);
+    // rangé, le canevas reprend sa place
+    let empty = b.flow.canvas.rect.left_bottom() + Vec2::new(20.0, -20.0);
+    b.click(empty, PointerButton::Primary);
+    b.wait(0.4);
+    assert!((b.flow.canvas.origin - origin).length() < 0.5);
+    let p = b.head("out");
+    b.click(p, PointerButton::Primary);
+    b.wait(0.7);
+    // clic sur une autre brique : il reste ; à côté : il se range
+    let p = b.head("crop");
+    b.click(p, PointerButton::Primary);
+    b.wait(0.4);
+    assert_eq!(b.flow.inspector_width, 340.0);
+    let empty = b.flow.canvas.rect.left_top() + Vec2::new(20.0, 20.0);
+    b.click(empty, PointerButton::Primary);
+    b.wait(0.4);
+    assert_eq!(b.flow.inspector_width, 0.0);
+    // supprimer la brique réglée le range aussi
+    let p = b.head("crop");
+    b.click(p, PointerButton::Primary);
+    b.wait(0.4);
+    b.key(Key::Delete, Modifiers::NONE);
+    b.wait(0.4);
+    assert_eq!(b.flow.inspector_width, 0.0);
+    // option « toujours visible »
+    b.flow.panel_auto = false;
+    b.wait(0.4);
+    let empty = b.flow.canvas.rect.left_top() + Vec2::new(20.0, 20.0);
+    b.click(empty, PointerButton::Primary);
+    b.wait(0.4);
+    assert_eq!(b.flow.inspector_width, 340.0);
+}
+
+#[test]
+fn the_palette_is_pulled_by_hand_and_follows_the_window() {
+    let mut b = Bench::new();
+    b.wait(0.3);
+    let one_row = b.flow.palette_shown;
+    let edge = |b: &Bench| Pos2::new(200.0, b.flow.canvas.rect.bottom());
+    // tirée vers le haut, puis relâchée : la hauteur reste
+    let from = edge(&b);
+    b.drag(from, from - Vec2::new(0.0, 120.0));
+    b.wait(0.3);
+    assert!((b.flow.palette_shown - one_row - 120.0).abs() < 8.0, "{}", b.flow.palette_shown);
+    // double-clic : de nouveau ajustée
+    let p = edge(&b);
+    b.time += 1.0;
+    for _ in 0..2 {
+        b.frame(vec![at(p), button(p, PointerButton::Primary, true)]);
+        b.frame(vec![button(p, PointerButton::Primary, false)]);
+    }
+    b.wait(0.3);
+    assert_eq!((b.flow.palette_height, b.flow.palette_shown), (None, one_row));
+    // fenêtre étroite : les cases passent à la ligne et le volet suit
+    b.size.x = 420.0;
+    b.wait(0.4);
+    assert!(b.flow.palette_shown > one_row + 80.0);
+    let bottom = b.flow.canvas.rect.bottom();
+    for t in ["load", "matte_ai", "crop", "save", "blend"] {
+        let r = b.ctx.read_response(tile_id(t)).unwrap().rect;
+        assert!(r.right() <= 420.0 && r.top() >= bottom, "{t} {r:?}");
+    }
+    b.size.x = 1200.0;
+    b.wait(0.4);
+    assert_eq!(b.flow.palette_shown, one_row);
+    // tirée tout en bas : repliée ; tirée vers le haut : rouverte
+    let from = edge(&b);
+    b.drag(from, from + Vec2::new(0.0, 110.0));
+    b.wait(0.4);
+    assert!(!b.flow.palette_open);
+    assert_eq!(b.flow.palette_shown, PALETTE_CLOSED);
+    let from = edge(&b);
+    b.drag(from, from - Vec2::new(0.0, 200.0));
+    b.wait(0.4);
+    assert!(b.flow.palette_open && b.flow.palette_shown > one_row);
+}
+
+#[test]
+fn links_attach_at_the_middle_of_the_sides() {
+    let mut b = Bench::new();
+    for id in ["src", "crop"] {
+        assert!((b.port(id, "image", true).y - b.rect(id).center().y).abs() < 0.01, "{id}");
+    }
+    // plusieurs entrées : réparties autour du milieu, dans la brique
+    let id = b.flow.doc.add("blend", [0.0, 300.0]);
+    let (r, z) = (b.rect(&id), b.flow.canvas.zoom);
+    let ys: Vec<f32> = ["a", "b", "m"].iter().map(|p| b.port(&id, p, false).y).collect();
+    assert!((ys[1] - r.center().y).abs() < 0.01);
+    assert!((ys[1] - ys[0] - 22.0 * z).abs() < 0.01 && (ys[2] - ys[1] - 22.0 * z).abs() < 0.01);
+    assert!(ys[0] > r.top() && ys[2] < r.bottom());
+    b.frame(vec![]);
+}
+
+/// Vue avec le vrai catalogue, deux presets et deux pictogrammes.
+fn real_bench(doc: Value) -> Bench {
+    let mut b = Bench::new();
+    b.flow.catalog = real_catalog();
+    b.flow.doc = Doc::from_json(&doc, &b.flow.catalog).unwrap();
+    b.flow.presets = [("à moi", false), ("icon", true)]
+        .map(|(n, builtin)| Preset {
+            name: n.into(),
+            description: String::new(),
+            icon: "star".into(),
+            builtin,
+        })
+        .into();
+    let rgba = RgbaImage::new(8, 8);
+    for name in ["heart", "star"] {
+        let tex = crate::app::make_texture(&b.ctx, name, &rgba);
+        b.flow.preset_icons.insert(name.into(), tex);
+    }
+    b.flow.canvas.fit();
+    b.wait(0.3);
+    b
+}
+
+#[test]
+fn a_note_is_written_by_clicking_it() {
+    let mut b = real_bench(json!({"version": 2, "nodes": {
+        "a": {"type": "load", "ui": {"pos": [0, 0]}},
+        "n": {"type": "note", "ui": {"pos": [240, 0]}}}}));
+    let empty = b.rect("n").height();
+    let p = b.head("n");
+    b.click(p, PointerButton::Primary);
+    b.wait(0.4);
+    let long = "Une longue remarque qui ne tient pas sur une seule ligne. ".repeat(3);
+    b.frame(vec![Event::Text(long.clone())]);
+    b.wait(0.1);
+    assert_eq!(b.flow.doc.node("n").unwrap().params["text"], long);
+    let h = b.rect("n").height() / b.flow.canvas.zoom;
+    assert!(b.rect("n").height() > empty * 1.3, "la note grandit avec son texte");
+    assert!((h % model::GRID).abs() < 0.01 || (model::GRID - h % model::GRID).abs() < 0.01);
+    // lettre par lettre, y compris celles qui sont des raccourcis ailleurs
+    for (c, k) in [("a", Key::A), ("f", Key::F), ("d", Key::D), ("f", Key::F), ("z", Key::Z)] {
+        let press = |pressed| Event::Key {
+            key: k,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        b.frame(vec![press(true), Event::Text(c.into())]);
+        b.frame(vec![press(false)]);
+    }
+    assert_eq!(b.flow.doc.node("n").unwrap().params["text"], format!("{long}afdfz"));
+    // Retour arrière corrige le texte, il ne supprime pas la brique
+    b.key(Key::Backspace, Modifiers::NONE);
+    assert_eq!(b.flow.doc.node("n").unwrap().params["text"], format!("{long}afdf"));
+    assert_eq!(b.flow.doc.nodes.len(), 2);
+    // ni point d'accroche, ni aperçu demandé ; « Ranger » la laisse en place
+    assert!(b.flow.catalog.get("note").unwrap().inputs.is_empty());
+    assert!(b.poll().iter().all(|v| v["node"] != "n"));
+    let c = b.flow.catalog.clone();
+    let mut doc = b.flow.doc.clone();
+    doc.arrange(&c);
+    assert_eq!(doc.node("n").unwrap().pos, [240.0, 0.0]);
+}
+
+#[test]
+fn presets_are_loaded_and_saved_from_the_drawer() {
+    let mut b = real_bench(json!({"version": 2, "nodes": {"a": {"type": "load"}}}));
+    b.poll();
+    let at = |b: &Bench, id: egui::Id| b.ctx.read_response(id).unwrap().rect.center();
+    // les presets sont à droite des briques
+    let last = b.flow.catalog.0.iter().map(|s| tile(&b, &s.type_).x).fold(0.0, f32::max);
+    let p = at(&b, preset_id("icon"));
+    assert!(p.x > last);
+    b.click(p, PointerButton::Primary);
+    assert_eq!(op(&b.poll(), "preset")["name"], "icon");
+    // enregistrer le sien, avec une icône choisie
+    let p = at(&b, egui::Id::unique("preset-new"));
+    b.click(p, PointerButton::Primary);
+    b.wait(0.3);
+    let d = b.flow.save_dialog.as_mut().unwrap();
+    d.name = "neuf".into();
+    assert_eq!(d.icon, "heart", "une icône est toujours choisie");
+    let p = at(&b, egui::Id::unique(("preset-icon", "star")));
+    b.click(p, PointerButton::Primary);
+    assert_eq!(b.flow.save_dialog.as_ref().unwrap().icon, "star");
+    // le clic n'atteint pas les briques cachées derrière
+    assert_eq!(b.flow.selected, None);
+    assert!(!b.flow.panel_open);
+    // refus du moteur : la saisie revient, avec l'explication
+    let save = |b: &mut Bench| {
+        let d = b.flow.save_dialog.take().unwrap();
+        b.flow.saving = Some(d);
+        b.flow.send(Request::PresetSave("neuf".into()), json!({"op": "preset_save"}));
+        op(&b.poll(), "preset_save").clone()
+    };
+    let ask = save(&mut b);
+    b.reply(&ask, json!({"ok": false, "error": "nom refusé"}));
+    b.wait(0.2);
+    let d = b.flow.save_dialog.as_ref().unwrap();
+    assert_eq!((d.name.as_str(), d.refused.as_deref()), ("neuf", Some("nom refusé")));
+    let ask = save(&mut b);
+    b.reply(&ask, json!({"ok": true}));
+    assert!(b.flow.save_dialog.is_none() && b.flow.saving.is_none());
+}
+
+#[test]
+fn the_drawer_shares_its_width_between_nodes_and_presets() {
+    let b = real_bench(json!({"version": 2, "nodes": {"a": {"type": "load"}}}));
+    let nodes = b.flow.catalog.0.len();
+    for width in [150.0, 300.0, 500.0, 800.0, 1100.0, 2000.0] {
+        let (a, c, rows) = b.flow.palette_split(width);
+        assert!(a >= 1 && c >= 1 && a * rows >= nodes && c * rows >= 3, "{width}");
+        if width >= 300.0 {
+            let used = (a + c) as f32 * (TILE.x + TILE_GAP) + SECTION_GAP;
+            assert!(used <= width + TILE_GAP, "{width} : {used}");
+        }
+    }
+    assert_eq!(b.flow.palette_split(2000.0), (nodes, 3, 1));
+}
+
+#[test]
+fn only_the_ai_method_waits_for_a_click() {
+    let c = real_catalog();
+    for (type_, ai, other) in [("matte", "ai", "simple"), ("resize", "ai", "filter")] {
+        let mut doc = Doc::default();
+        let id = doc.add(type_, [0.0, 0.0]);
+        let spec = c.get(type_).unwrap();
+        assert!(!spec.is_slow(doc.node(&id).unwrap()), "{type_}");
+        for (method, slow) in [(ai, true), (other, false)] {
+            doc.node_mut(&id).unwrap().params.insert("method".into(), json!(method));
+            let n = doc.node(&id).unwrap();
+            assert_eq!(spec.is_slow(n), slow, "{type_} {method}");
+            let model = spec.param("model").unwrap();
+            assert_eq!(n.applies(spec, model), slow);
+        }
+    }
+    let models = c.get("resize").unwrap().param("model").unwrap().available.clone();
+    assert_eq!(models.unwrap(), ["4x-ClearRealityV1", "perso"]);
 }

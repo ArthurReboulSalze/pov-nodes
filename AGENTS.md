@@ -1,20 +1,88 @@
-# AGENTS.md — Pov'Nodes for agents and scripts
+# AGENTS.md — Pov'Nodes for AI agents
 
-Everything a script or AI agent needs to drive Pov'Nodes without the GUI.
-Three integrations are available, all on the same engine:
+**What it is.** A small, local image tool built on nodes. A *workflow* is a
+short JSON graph (`load → matte → crop → save_icon`); you preview any node as
+an image, then run it on one or many files. The desktop app, the CLI and the
+MCP server all execute the same graphs. Nothing is uploaded.
 
-1. **CLI** — `python -m pov_nodes.cli` : one-shot conversions, batch of
-   inputs, workflows (graphs of nodes), machine-readable `--json` report.
-   **Start here** from a script or a shell.
-2. **MCP server** — `python -m pov_nodes.mcp_server` : the workflows as tools
-   for Claude and other MCP clients, with image previews the agent can look
-   at. **Start here** from an AI assistant.
+**Why it is easy to use.** Eight tools, seven node types, one JSON document.
+Every error says what to fix, every node's settings are self-described, and
+you can *look* at the result before writing anything.
+
+## In one minute
+
+**With MCP** (recommended). Add this server to your client; it needs Python
+3.10+ and `pip install -r requirements.txt`:
+
+```json
+{"mcpServers": {"pov-nodes": {
+  "command": "python", "args": ["-m", "pov_nodes.mcp_server"],
+  "env": {"PYTHONPATH": "/absolute/path/to/pov-nodes"}}}}
+```
+
+Then: `list_presets` → `preview_workflow` (you get the picture) → adjust with
+`set` → `run_workflow` (you get the file paths). Example arguments:
+
+```json
+{"workflow": "ai-cutout", "files": ["/abs/photo.png"], "output_dir": "/abs/out",
+ "set": {"crop.padding": 8}}
+```
+
+On Linux, `command` is `python3`, or `~/.pov-nodes/venv/bin/python` if the app
+installed its own environment (write the path in full).
+
+**With a shell**, from the repository folder (`python3` on Linux):
+
+```sh
+python -m pov_nodes.cli run ai-cutout photo.png -o out/ --json
+python -m pov_nodes.cli preview ai-cutout photo.png -o check.png --background checker
+python -m pov_nodes.cli nodes --json        # every node, param, bound and default
+```
+
+## What it can do today
+
+| I want to… | Use |
+|---|---|
+| remove a plain background | `matte`, `method: simple` |
+| isolate the subject of a photo | `matte`, `method: ai` |
+| trim transparent edges, or keep a rectangle | `crop` |
+| shrink, enlarge, fit an exact size | `resize`, `method: filter` |
+| enlarge with invented detail (Real-ESRGAN and the like) | `resize`, `method: ai` |
+| write a PNG, JPEG or WebP | `save` |
+| write `.ico`, `.icns`, a Linux icon set, a square PNG | `save_icon` |
+| leave a remark in the graph | `note` |
+| process many files at once | several paths in `files`, or `"art/*.png"` |
+| see a result without writing it | `preview_workflow` / `preview` |
+| check a graph before running it | `validate_workflow` / `validate` |
+| reuse a graph, or hand it to the user's app | `save_preset`: it appears in their drawer |
+
+**Not there yet** (do not look for it): generating images, video, music or
+speech, video files, text or colour nodes. They are on the
+[roadmap](ROADMAP.md): Pov'Nodes will drive tools such as WanGP through MCP for
+the big models. Until then, use those tools directly and give their images to
+Pov'Nodes.
+
+## Good to know
+
+- MCP only accepts **absolute paths**. The CLI resolves relative ones.
+- The user's source images are never overwritten; earlier outputs with the
+  same name are.
+- AI steps take from a second to minutes, and cut-out models download their
+  weights on first use. A preview's AI result is reused by the run.
+- Upscale models are not shipped: `list_nodes` gives the installed ones in
+  `available` (param `model` of `resize`). If the list is empty, use
+  `method: filter`, or see [below](#workflows).
+- `gpu` uses DirectML on Windows and falls back to the processor elsewhere.
+
+## Three ways in
+
+1. **MCP server** — `python -m pov_nodes.mcp_server` : for AI assistants.
+2. **CLI** — `python -m pov_nodes.cli` : one-shot conversions, batches,
+   workflows, with a machine-readable `--json` report.
 3. **JSONL engine** — `python -m pov_nodes.server` : a long-lived stdio
-   server: the workflow operations the GUI itself runs on (validation,
-   per-node previews, cancellable runs, presets).
+   server, the one the desktop app runs on.
 
-All run fully locally. Nothing is uploaded anywhere; AI models only
-download their weights once to the user cache (`~/.rembg`).
+The rest of this file is the reference.
 
 ---
 
@@ -47,7 +115,7 @@ usage: python -m pov_nodes.cli INPUT [INPUT...] [options]
 --rect X0,Y0,X1,Y1     manual crop rectangle (overrides --crop)
 --trim-tol N           alpha tolerance of the auto-crop      (default 0)
 --pad N                margin kept around the subject px     (default 0)
---base N               largest icon size / square side px    (default 256)
+--base N               largest icon size / square side, max 1024 (default 256)
 --fit fit|fill         letterbox vs centre-crop              (default fit)
 --json                 machine-readable report on stdout
 ```
@@ -94,6 +162,9 @@ original image; it is `null` when the image was used whole.
 - **Aspect ratio**: images are letterboxed into the icon square, never
   stretched.
 - **`--fit fill`** applies to every icon format, ICO included.
+- **The source image is never overwritten**: `-f img` next to a PNG input
+  writes `name-2.png` and says so on stderr.
+- `--base` is capped at 1024 (an icon never goes beyond).
 - **No upscaling in the ICO**: sizes larger than the (cropped) source are
   skipped, and listed on stderr. With `--fit fill` the shorter side is the
   limit. ICNS, hicolor and square PNGs always go up to `--base`.
@@ -138,7 +209,9 @@ yourself, set `PYTHONIOENCODING=utf-8` and read stdout tolerantly.
 | `validate` | `workflow` + *common* | `{"ok":true,"valid":bool,"errors":[…],"warnings":[…]}` |
 | `run` | `workflow` + *common*, `keep:[paths]` | `{"ok":true,"started":true}`, then `item_start`, `node_start`, `node_progress`, `node_done`, `node_error`, `item_done`, and last `run_done {report}` |
 | `preview` | `workflow` + *common*, `node`, `max_side`, `background:"transparent"\|"checker"`, `allow_slow` | `{"ok":true,"node","size","info","pending","png_b64"}` ; `pending:true` and `png_b64:null` when an AI cut-out would be needed. With `allow_slow:true` it is computed: `{"started":true}`, then `preview_done` or `preview_error` |
-| `presets` / `preset` / `preset_save` / `preset_delete` | — / `name` / `name`, `workflow`, `description`, `overwrite` / `name` | see "Workflows" |
+| `presets` / `preset` / `preset_save` / `preset_delete` | — / `name` / `name`, `workflow`, `description`, `icon`, `overwrite` / `name` | see "Workflows" |
+| `upgrade` | `workflow` | `{"ok":true,"workflow":{…}}` : the document in the current version |
+| `icons` | — | `{"ok":true,"icons":{type: png_b64},"preset_icons":{name: png_b64}}` : the nodes' pictograms (`_default` for the others), and those a preset can carry in `icon` |
 
 *common* = the optional fields `files`, `source`, `set`, `output_dir` (see
 "Workflows"). One `run` or slow `preview` at a time. Add an `id` to any
@@ -195,14 +268,14 @@ branches included. Everywhere, `WORKFLOW` is a preset name, the path of a
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "nodes": {
-    "src":   {"type": "load",     "params": {"paths": ["art/logo.png"]}},
-    "cut":   {"type": "matte_ai", "params": {"model": "ben3"}, "in": "src"},
-    "crop":  {"type": "crop",     "params": {"mode": "auto", "padding": 4}, "in": "cut"},
-    "icon":  {"type": "save",     "params": {"formats": ["ico"], "dir": "out"}, "in": "crop"},
-    "half":  {"type": "resize",   "params": {"percent": 50}, "in": "crop"},
-    "small": {"type": "save",     "params": {"formats": ["png"], "dir": "out", "name": "{stem}-small"}, "in": "half"}
+    "src":   {"type": "load",      "params": {"paths": ["art/logo.png"]}},
+    "cut":   {"type": "matte",     "params": {"method": "ai", "model": "ben3"}, "in": "src"},
+    "crop":  {"type": "crop",      "params": {"mode": "auto", "padding": 4}, "in": "cut"},
+    "icon":  {"type": "save_icon", "params": {"formats": ["ico"], "dir": "out"}, "in": "crop"},
+    "half":  {"type": "resize",    "params": {"percent": 50}, "in": "crop"},
+    "small": {"type": "save",      "params": {"format": "png", "dir": "out", "name": "{stem}-small"}, "in": "half"}
   }
 }
 ```
@@ -210,11 +283,32 @@ branches included. Everywhere, `WORKFLOW` is a preset name, the path of a
 | node | what it does | main params |
 |---|---|---|
 | `load` | one or several files; the graph runs once per file | `paths` |
-| `resize` | shrink or enlarge | `mode: percent\|max_side\|exact`, `percent`, `max_side`, `width`, `height`, `fit`, `filter` |
-| `matte_color` | remove a solid background | `color: "auto"\|"RRGGBB"\|[r,g,b]`, `tolerance`, `erode`, `feather` |
-| `matte_ai` | AI subject extraction | `model`, `gpu` |
+| `resize` | shrink or enlarge | `mode: percent\|max_side\|exact`, `percent`, `max_side`, `width`, `height`, `fit`, `method: filter\|ai` ; filter: `filter` ; ai: `model`, `gpu` |
+| `matte` | make the background transparent | `method: simple\|ai` ; simple: `color: "auto"\|"RRGGBB"\|[r,g,b]`, `tolerance`, `erode`, `feather` ; ai: `model`, `gpu` |
 | `crop` | trim transparent edges, or keep a rectangle | `mode: auto\|manual\|none`, `tolerance`, `padding`, `rect` |
-| `save` | write files | `formats: [ico, icns, hicolor, png, png_square]`, `dir`, `name`, `size`, `fit` |
+| `save` | write the image | `format: auto\|png\|jpeg\|webp`, `quality`, `dir`, `name` |
+| `save_icon` | write icons | `formats: [ico, icns, hicolor, png_square]`, `size` (≤ 1024), `fit`, `dir`, `name` |
+| `note` | a text on the GUI canvas, never run | `text` |
+
+- `save` with `format: auto` writes a PNG when the image has transparency,
+  a JPEG otherwise. It never overwrites the source image: if the name falls
+  on it, `-2` is appended (notice `source_kept`).
+- `save_icon` downscales images larger than 1024 px first (notice
+  `icon_downscaled`).
+- **Version 1 documents still work everywhere**: their single `save` node
+  (`formats: [ico, icns, hicolor, png, png_square]`) is converted on read
+  into `save_icon`, plus a `save` node named `<id>-png` when `png` was asked.
+  So are `matte_color` and `matte_ai` (now the two methods of `matte`).
+- `resize` with `method: ai` enlarges with an upscale model (Real-ESRGAN and
+  the like), then reaches the exact size. `model` is the name of an `.onnx`
+  file in `~/.pov-nodes/upscalers` (or `POV_NODES_UPSCALERS`); the catalogue
+  lists the installed ones in `available`. None is shipped: convert the usual
+  `.pth` / `.safetensors` files with `tools/convert_upscaler.py`, run by a
+  Python that has torch and spandrel (a ComfyUI environment does). An absent
+  model is a `missing_model` error; an image already large enough is resized
+  without AI (notice `upscale_not_needed`).
+- AI steps (`slow_when` in the catalogue) are never run by a plain `preview`
+  op: it answers `pending: true` unless `allow_slow` is set.
 
 Relative paths are resolved from the current directory (the MCP server only
 accepts absolute ones). A node may carry a `ui` key (`{"pos": [x, y]}`, its
@@ -234,7 +328,7 @@ python -m pov_nodes.cli validate graph.json art/*.png --json
 python -m pov_nodes.cli preview ai-cutout photo.png --node matte -o check.png --background checker
 python -m pov_nodes.cli run ai-cutout art/*.png -o out/ --set crop.padding=8 --json
 python -m pov_nodes.cli presets show ai-cutout > mine.json     # a starting point to edit
-python -m pov_nodes.cli presets save "my icons" mine.json --description "what it is for"
+python -m pov_nodes.cli presets save "my icons" mine.json --icon star --description "what it is for"
 ```
 
 - Files go to the `load` node (`--source NODE` if there are several), `-o`
@@ -267,9 +361,9 @@ folder that contains `pov_nodes`:
 |---|---|
 | `list_nodes`, `list_presets`, `get_preset` | what is available |
 | `validate_workflow` | errors and warnings, nothing is run |
-| `preview_workflow` | returns the image of one node, writes nothing |
+| `preview_workflow` | returns the image of one node (for a save node: what it would write), writes nothing |
 | `run_workflow` | writes the files, returns their paths |
-| `save_preset`, `delete_preset` | user presets; replacing one needs `overwrite: true` |
+| `save_preset`, `delete_preset` | user presets; replacing one needs `overwrite: true`; `icon` picks its picture (`icon_names` in `list_presets`) |
 
 Protocol versions 2026-07-28 (stateless) and 2024-11-05 to 2025-11-25
 (`initialize`) are both supported. Progress and cancellation (between nodes)
@@ -300,7 +394,8 @@ report = api.run(doc, on_event=print)
 - The app used to be called Pov'Icon (`ico_tool`): on first use, its old
   `IcoTool` settings folder is copied to `PovNodes`; the original is kept.
 - To add a node, drop a module exposing a `SPEC` in `pov_nodes/nodes/`: it
-  shows up in the catalogue on its own.
+  shows up in the catalogue, and in the GUI's node drawer, on its own. Its
+  pictogram is `pov_nodes/nodes/icons/<type>.png` (96 × 96, transparent).
 
 ---
 
@@ -331,7 +426,9 @@ pov_nodes/     Python engine (graph, executor, workflows, processing, matting,
               exporters) and its entry points (cli, server, mcp_server),
               which share api.py
   nodes/      one module per node
-  presets/    built-in workflow presets
+  presets/    built-in workflow presets, and the icons a preset can use
+tools/        convert_upscaler.py (upscale models to ONNX; needs torch)
+docs/         user guide (GUIDE.md); ROADMAP.md is at the root
 pov-nodes-rs/  Rust UI (egui/eframe): the node canvas, in src/flow
 assets/       README media
 Lancer PovNodes.bat / lancer-pov-nodes.sh   launchers (repo build or release)

@@ -36,14 +36,16 @@ INSTRUCTIONS = """\
 Pov'Nodes turns images into icons (Windows .ico, macOS .icns, Linux hicolor, \
 PNG), with background removal, cropping and resizing. Everything runs locally.
 
-A workflow is a small graph of nodes: load -> (matte_color | matte_ai) -> \
-crop -> save, with optional resize and branches. Pass it as an object, a \
+A workflow is a small graph of nodes: load -> matte (cut out) -> \
+crop -> save_icon (icons) or save (PNG / JPEG / WebP image), with optional \
+resize and branches. Pass it as an object, a \
 preset name, or a path to a .json file. Typical use:
 1. list_presets, or list_nodes to build your own graph;
-2. preview_workflow on the node before save, and look at the image;
+2. preview_workflow and look at the image (a save node shows what it would \
+write);
 3. adjust with "set" (e.g. {"crop.padding": 8}) and preview again;
 4. run_workflow to write the files.
-Use absolute file paths. AI cut-out (matte_ai) can take from seconds to \
+Use absolute file paths. AI steps (matte or resize with method "ai") can take from seconds to \
 minutes, and downloads the model weights on first use; its result is cached, \
 so later previews and the run do not recompute it."""
 
@@ -127,6 +129,9 @@ TOOLS = (
           "Save a workflow as a user preset. Input files are not stored.",
           {"name": _NAME, "workflow": _WORKFLOW["workflow"],
            "description": {"type": "string", "description": "What it is for."},
+           "icon": {"type": "string",
+                    "description": "Picture shown in the app; list_presets "
+                                   "gives the possible names in icon_names."},
            "overwrite": {"type": "boolean", "default": False,
                          "description": "Replace an existing user preset."}},
           ["name", "workflow"], readOnlyHint=False, destructiveHint=True,
@@ -407,7 +412,8 @@ class Server:
         if name == "save_preset":
             return _text(api.preset_save(
                 args["name"], _resolve({"workflow": args["workflow"]}),
-                args.get("description"), args.get("overwrite", False)))
+                args.get("description"), args.get("overwrite", False),
+                args.get("icon")))
         if name == "delete_preset":
             return _text(api.preset_delete(args["name"]))
         doc = _resolve(args)

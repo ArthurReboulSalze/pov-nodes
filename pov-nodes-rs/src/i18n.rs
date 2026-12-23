@@ -55,8 +55,6 @@ pub struct S {
     pub py_missing_pre: &'static str,
     pub btn_install_pre: &'static str,
     pub btn_install_post: &'static str,
-    pub theme_to_dark: &'static str,
-    pub theme_to_light: &'static str,
 }
 
 pub const FR: S = S {
@@ -70,8 +68,6 @@ pub const FR: S = S {
     py_missing_pre: "Dépendance moteur manquante :\n",
     btn_install_pre: "Installer via pip (",
     btn_install_post: ")",
-    theme_to_dark: "🌙 Foncé — passer en clair",
-    theme_to_light: "☀ Clair — passer en foncé",
 };
 
 pub const EN: S = S {
@@ -85,8 +81,6 @@ pub const EN: S = S {
     py_missing_pre: "Missing engine dependency:\n",
     btn_install_pre: "Install via pip (",
     btn_install_post: ")",
-    theme_to_dark: "🌙 Dark — switch to light",
-    theme_to_light: "☀ Light — switch to dark",
 };
 
 pub const ES: S = S {
@@ -100,8 +94,6 @@ pub const ES: S = S {
     py_missing_pre: "Falta una dependencia del motor:\n",
     btn_install_pre: "Instalar vía pip (",
     btn_install_post: ")",
-    theme_to_dark: "🌙 Oscuro — cambiar a claro",
-    theme_to_light: "☀ Claro — cambiar a oscuro",
 };
 
 pub const IT: S = S {
@@ -115,8 +107,6 @@ pub const IT: S = S {
     py_missing_pre: "Dipendenza del motore mancante:\n",
     btn_install_pre: "Installa via pip (",
     btn_install_post: ")",
-    theme_to_dark: "🌙 Scuro — passa a chiaro",
-    theme_to_light: "☀ Chiaro — passa a scuro",
 };
 
 pub fn strings(lang: Lang) -> &'static S {

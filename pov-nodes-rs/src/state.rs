@@ -13,6 +13,12 @@ pub struct Config {
     /// Dossier d'export des versions précédentes : dossier de départ de la
     /// brique Enregistrer.
     pub dest: Option<String>,
+    /// Volet des briques déplié (oui par défaut).
+    pub palette: Option<bool>,
+    /// Hauteur du volet choisie à la main (absente : ajustée aux rangées).
+    pub palette_height: Option<f32>,
+    /// Panneau de droite : « auto » (sort au clic, par défaut) ou « fixe ».
+    pub panel: Option<String>,
 }
 
 /// Dossier des réglages de toutes les applications : le même que celui où le

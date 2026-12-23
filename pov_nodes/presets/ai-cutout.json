@@ -1,11 +1,13 @@
 {
-  "version": 1,
+  "version": 2,
   "name": "ai-cutout",
   "description": "Cut the subject out of a photo with AI (BEN3), trim, write a .ico and the full-resolution PNG.",
+  "icon": "bolt",
   "nodes": {
     "load": {"type": "load", "params": {"paths": []}},
-    "matte": {"type": "matte_ai", "params": {"model": "ben3"}, "in": "load"},
+    "matte": {"type": "matte", "params": {"method": "ai", "model": "ben3"}, "in": "load"},
     "crop": {"type": "crop", "params": {"mode": "auto"}, "in": "matte"},
-    "save": {"type": "save", "params": {"formats": ["ico", "png"]}, "in": "crop"}
+    "icon": {"type": "save_icon", "params": {"formats": ["ico"]}, "in": "crop"},
+    "save": {"type": "save", "params": {"format": "png"}, "in": "crop"}
   }
 }

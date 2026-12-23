@@ -7,6 +7,7 @@ Un « workflow » se désigne de trois façons : un document (dict), le nom d'un
 preset, ou le chemin d'un fichier .json.
 """
 
+import base64
 import copy
 import glob
 import json
@@ -15,6 +16,7 @@ import os
 from PIL import Image
 
 from . import workflows
+from .compat import upgrade
 from .executor import Executor
 from .graph import Graph, GraphError, analyse, default_registry, validate
 
@@ -38,7 +40,12 @@ def expand_paths(paths):
 
 
 def load_workflow(ref):
-    """Document désigné par `ref` (dict, nom de preset ou chemin .json)."""
+    """Document désigné par `ref` (dict, nom de preset ou chemin .json),
+    au format courant."""
+    return upgrade(_read_workflow(ref))
+
+
+def _read_workflow(ref):
     if isinstance(ref, dict):
         return copy.deepcopy(ref)
     if not isinstance(ref, str) or not ref:
@@ -137,7 +144,7 @@ def default_preview_node(graph):
         for parent in graph.parents(sink.id):
             return parent
     candidates = [i for i in graph.order
-                  if not graph.nodes[i].spec.side_effect]
+                  if graph.nodes[i].spec.outputs]
     if not candidates:
         raise ValueError("aucune brique à prévisualiser")
     return candidates[-1]
@@ -154,10 +161,7 @@ def preview(doc, node=None, executor=None, allow_slow=True, on_event=None,
     if node not in graph.nodes:
         raise ValueError(f"brique inconnue « {node} » "
                          f"(briques : {', '.join(graph.nodes)})")
-    if graph.nodes[node].spec.side_effect:
-        raise ValueError(f"« {node} » écrit des fichiers et n'a pas d'aperçu : "
-                         "prévisualiser la brique qui l'alimente")
-    result = (executor or Executor()).evaluate(
+    result = (executor or Executor()).preview(
         graph, node, allow_slow=allow_slow, on_event=on_event, cancel=cancel)
     meta = {"node": node, "type": graph.nodes[node].type}
     for root in graph.roots_of(node):
@@ -202,16 +206,37 @@ def render(img, max_side=None, background="transparent"):
 
 def presets():
     return {"ok": True, "presets": workflows.list_presets(),
-            "user_dir": workflows.presets_dir()}
+            "user_dir": workflows.presets_dir(),
+            "icon_names": sorted(_pictures("presets"))}
 
 
 def preset(name):
-    return {"ok": True, "name": name, "workflow": workflows.load_preset(name)}
+    return {"ok": True, "name": name,
+            "workflow": upgrade(workflows.load_preset(name))}
 
 
-def preset_save(name, doc, description=None, overwrite=False):
+def icons():
+    """Pictogrammes, en PNG base64 : ceux des briques par type (« _default »
+    sert à celles qui n'ont pas le leur), et ceux qu'on peut donner à un
+    preset, par nom."""
+    return {"ok": True, "icons": _pictures("nodes"),
+            "preset_icons": _pictures("presets")}
+
+
+def _pictures(kind):
+    folder = os.path.join(os.path.dirname(os.path.abspath(workflows.__file__)),
+                          kind, "icons")
+    out = {}
+    for path in sorted(glob.glob(os.path.join(folder, "*.png"))):
+        with open(path, "rb") as f:
+            out[os.path.splitext(os.path.basename(path))[0]] = \
+                base64.b64encode(f.read()).decode("ascii")
+    return out
+
+
+def preset_save(name, doc, description=None, overwrite=False, icon=None):
     """Enregistre un preset utilisateur. Un preset existant n'est remplacé
-    que si on le demande."""
+    que si on le demande. icon : nom d'un pictogramme (voir `icons`)."""
     if not overwrite:
         for known in workflows.list_presets():
             if not known["builtin"] and isinstance(name, str) \
@@ -219,7 +244,12 @@ def preset_save(name, doc, description=None, overwrite=False):
                 raise ValueError(f"le preset « {known['name']} » existe déjà : "
                                  "demander explicitement son remplacement "
                                  "(overwrite)")
-    path = workflows.save_preset(name, doc, description)
+    if icon:
+        names = sorted(_pictures("presets"))
+        if icon not in names:
+            raise ValueError(f"icon inconnue : {icon!r} (au choix : "
+                             f"{', '.join(names)})")
+    path = workflows.save_preset(name, doc, description, icon=icon)
     return {"ok": True, "name": name, "path": path}
 
 

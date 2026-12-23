@@ -12,6 +12,8 @@ type Row = (&'static str, [&'static str; 4]);
 const TABLE: &[Row] = &[
     // barre d'outils
     ("add", ["➕ Ajouter", "➕ Add", "➕ Añadir", "➕ Aggiungi"]),
+    ("palette", ["Briques", "Nodes", "Nodos", "Nodi"]),
+    ("palette_hint", ["clic pour ajouter, ou glisser sur le canevas", "click to add, or drag onto the canvas", "clic para añadir, o arrastrar al lienzo", "clic per aggiungere, o trascina sulla tela"]),
     ("presets", ["Presets", "Presets", "Presets", "Preset"]),
     ("run", ["▶ Exécuter", "▶ Run", "▶ Ejecutar", "▶ Esegui"]),
     ("run_hint", ["Écrire les fichiers (Ctrl+Entrée)", "Write the files (Ctrl+Enter)", "Escribir los archivos (Ctrl+Intro)", "Scrivi i file (Ctrl+Invio)"]),
@@ -23,9 +25,11 @@ const TABLE: &[Row] = &[
     ("fit_short", ["Tout voir", "Fit", "Ver todo", "Vedi tutto"]),
     ("arrange", ["Ranger", "Tidy up", "Ordenar", "Riordina"]),
     // presets
-    ("builtin", ["Fournis", "Built-in", "Incluidos", "Inclusi"]),
-    ("mine", ["Les miens", "Mine", "Los míos", "I miei"]),
-    ("none_mine", ["aucun pour l'instant", "none yet", "ninguno por ahora", "nessuno per ora"]),
+    ("file", ["Fichier", "File", "Archivo", "File"]),
+    ("new_preset", ["Enregistrer le mien", "Save mine", "Guardar el mío", "Salva il mio"]),
+    ("new_preset_hint", ["Garder ce workflow comme preset, avec une icône", "Keep this workflow as a preset, with an icon", "Guardar este flujo como preset, con un icono", "Conserva questo workflow come preset, con un'icona"]),
+    ("icon_label", ["Icône", "Icon", "Icono", "Icona"]),
+    ("preset_hint", ["clic : charger, tes images restent en place", "click: load, your images stay in place", "clic: cargar, tus imágenes se quedan", "clic: carica, le tue immagini restano"]),
     ("save_as", ["Enregistrer comme preset…", "Save as preset…", "Guardar como preset…", "Salva come preset…"]),
     ("open_file", ["Ouvrir un fichier…", "Open a file…", "Abrir un archivo…", "Apri un file…"]),
     ("save_file", ["Enregistrer dans un fichier…", "Save to a file…", "Guardar en un archivo…", "Salva in un file…"]),
@@ -34,6 +38,19 @@ const TABLE: &[Row] = &[
     ("save_note", ["Les fichiers chargés ne sont pas gardés dans le preset.", "Loaded files are not kept in the preset.", "Los archivos cargados no se guardan en el preset.", "I file caricati non vengono salvati nel preset."]),
     ("exists", ["Ce preset existe déjà.", "This preset already exists.", "Este preset ya existe.", "Questo preset esiste già."]),
     ("save", ["Enregistrer", "Save", "Guardar", "Salva"]),
+    ("no_replace", ["Remplacement impossible ici", "Cannot replace this one", "No se puede reemplazar", "Sostituzione impossibile qui"]),
+    ("options", ["⚙ Options", "⚙ Options", "⚙ Opciones", "⚙ Opzioni"]),
+    ("language", ["Langue", "Language", "Idioma", "Lingua"]),
+    ("theme", ["Thème", "Theme", "Tema", "Tema"]),
+    ("dark", ["Foncé", "Dark", "Oscuro", "Scuro"]),
+    ("light", ["Clair", "Light", "Claro", "Chiaro"]),
+    ("side_panel", ["Panneau de réglages", "Settings panel", "Panel de ajustes", "Pannello impostazioni"]),
+    ("panel_auto", ["S'ouvre quand on clique sur une brique", "Opens when a node is clicked", "Se abre al hacer clic en un nodo", "Si apre cliccando su un nodo"]),
+    ("panel_fixed", ["Toujours visible", "Always visible", "Siempre visible", "Sempre visibile"]),
+    ("how_to", ["Mode d'emploi", "How it works", "Cómo funciona", "Come funziona"]),
+    ("help_4", ["Remplacer une brique : glisse-en une autre dessus, attends une demi-seconde, puis relâche.", "Replace a node: drag another one onto it, wait half a second, then release.", "Reemplazar un nodo: arrastra otro encima, espera medio segundo y suelta.", "Sostituire un nodo: trascinane un altro sopra, attendi mezzo secondo e rilascia."]),
+    ("close", ["Fermer", "Close", "Cerrar", "Chiudi"]),
+    ("resize_hint", ["Tirer pour changer la hauteur, double-clic pour l'ajuster", "Drag to change the height, double-click to fit", "Arrastrar para cambiar la altura, doble clic para ajustar", "Trascina per cambiare l'altezza, doppio clic per adattare"]),
     ("replace", ["Remplacer", "Replace", "Reemplazar", "Sostituisci"]),
     ("cancel", ["Annuler", "Cancel", "Cancelar", "Annulla"]),
     ("delete", ["Supprimer", "Delete", "Eliminar", "Elimina"]),
@@ -45,9 +62,9 @@ const TABLE: &[Row] = &[
     // briques
     ("duplicate", ["Dupliquer (Ctrl+D)", "Duplicate (Ctrl+D)", "Duplicar (Ctrl+D)", "Duplica (Ctrl+D)"]),
     ("remove", ["Supprimer (Suppr)", "Delete (Del)", "Eliminar (Supr)", "Elimina (Canc)"]),
-    ("extract", ["✨ Extraire", "✨ Extract", "✨ Extraer", "✨ Estrai"]),
-    ("extract_hint", ["Lancer l'extraction IA pour voir le résultat", "Run the AI cut-out to see the result", "Lanzar la extracción IA para ver el resultado", "Avvia l'estrazione IA per vedere il risultato"]),
-    ("waiting", ["en attente de l'extraction", "waiting for the cut-out", "esperando la extracción", "in attesa dell'estrazione"]),
+    ("extract", ["✨ Lancer l'IA", "✨ Run AI", "✨ Lanzar IA", "✨ Avvia IA"]),
+    ("extract_hint", ["Lancer le calcul IA pour voir le résultat", "Run the AI step to see the result", "Lanzar el cálculo IA para ver el resultado", "Avvia il calcolo IA per vedere il risultato"]),
+    ("waiting", ["en attente de l'IA", "waiting for the AI step", "esperando a la IA", "in attesa dell'IA"]),
     ("working", ["calcul en cours…", "working…", "calculando…", "elaborazione…"]),
     ("downloading", ["téléchargement du modèle…", "downloading the model…", "descargando el modelo…", "download del modello…"]),
     ("drop_here", ["dépose une image", "drop an image", "suelta una imagen", "trascina un'immagine"]),
@@ -89,16 +106,20 @@ const TABLE: &[Row] = &[
     ("refuse_type", ["Lien refusé : ces deux points ne vont pas ensemble.", "Link refused: these two dots do not match.", "Enlace rechazado: estos dos puntos no son compatibles.", "Collegamento rifiutato: questi due punti non sono compatibili."]),
     // briques du moteur
     ("load", ["Charger", "Load", "Cargar", "Carica"]),
+    ("matte", ["Détourer", "Cut out", "Recortar", "Scontorna"]),
+    ("matte.help", ["Rend le fond transparent : par sa couleur (simple), ou en isolant le sujet avec un modèle IA, sur ta machine.", "Makes the background transparent: by its colour (simple), or by isolating the subject with an AI model, on your machine.", "Hace transparente el fondo: por su color (simple), o aislando el sujeto con un modelo IA, en tu equipo.", "Rende trasparente lo sfondo: in base al colore (semplice), o isolando il soggetto con un modello IA, sul tuo computer."]),
+    ("note", ["Note", "Note", "Nota", "Nota"]),
+    ("note.help", ["Un texte posé sur le canevas, pour se souvenir de quelque chose.", "A text on the canvas, to remember something.", "Un texto en el lienzo, para recordar algo.", "Un testo sulla tela, per ricordare qualcosa."]),
+    ("note_empty", ["Clique pour écrire…", "Click to write…", "Haz clic para escribir…", "Fai clic per scrivere…"]),
     ("resize", ["Taille", "Size", "Tamaño", "Dimensione"]),
-    ("matte_color", ["Détourer : fond uni", "Cut out: solid background", "Recortar: fondo liso", "Scontorna: sfondo uniforme"]),
-    ("matte_ai", ["Détourer : IA", "Cut out: AI", "Recortar: IA", "Scontorna: IA"]),
     ("crop", ["Recadrer", "Crop", "Encuadrar", "Ritaglia"]),
+    ("save.title", ["Enregistrer : image", "Save: image", "Guardar: imagen", "Salva: immagine"]),
+    ("save_icon", ["Enregistrer : icône", "Save: icon", "Guardar: icono", "Salva: icona"]),
     ("load.help", ["Une ou plusieurs images. Le workflow est exécuté une fois par image.", "One or several images. The workflow runs once per image.", "Una o varias imágenes. El flujo se ejecuta una vez por imagen.", "Una o più immagini. Il workflow viene eseguito una volta per immagine."]),
-    ("resize.help", ["Réduit ou agrandit l'image, sans jamais la déformer.", "Shrinks or enlarges the image, never distorting it.", "Reduce o amplía la imagen sin deformarla.", "Riduce o ingrandisce l'immagine senza deformarla."]),
-    ("matte_color.help", ["Rend transparent un fond d'une seule couleur, à partir des bords.", "Makes a solid-colour background transparent, from the edges.", "Hace transparente un fondo de un solo color, desde los bordes.", "Rende trasparente uno sfondo a tinta unita, a partire dai bordi."]),
-    ("matte_ai.help", ["Isole le sujet avec un modèle IA, sur ta machine. Le premier usage télécharge le modèle.", "Isolates the subject with an AI model, on your machine. First use downloads the model.", "Aísla el sujeto con un modelo IA, en tu equipo. El primer uso descarga el modelo.", "Isola il soggetto con un modello IA, sul tuo computer. Il primo utilizzo scarica il modello."]),
+    ("resize.help", ["Réduit ou agrandit l'image sans la déformer. Pour agrandir beaucoup, choisis la méthode IA.", "Shrinks or enlarges the image without distorting it. To enlarge a lot, pick the AI method.", "Reduce o amplía la imagen sin deformarla. Para ampliar mucho, elige el método IA.", "Riduce o ingrandisce l'immagine senza deformarla. Per ingrandire molto, scegli il metodo IA."]),
     ("crop.help", ["Retire les bords transparents, ou garde un rectangle.", "Trims transparent edges, or keeps a rectangle.", "Quita los bordes transparentes o conserva un rectángulo.", "Rimuove i bordi trasparenti o mantiene un rettangolo."]),
-    ("save.help", ["Écrit l'image dans un ou plusieurs formats.", "Writes the image in one or several formats.", "Escribe la imagen en uno o varios formatos.", "Scrive l'immagine in uno o più formati."]),
+    ("save.help", ["Écrit l'image dans un fichier. L'image d'origine n'est jamais remplacée.", "Writes the image to a file. The original image is never overwritten.", "Escribe la imagen en un archivo. La imagen original nunca se reemplaza.", "Scrive l'immagine in un file. L'immagine originale non viene mai sostituita."]),
+    ("save_icon.help", ["Écrit des icônes pour Windows, macOS et Linux. Une image de plus de 1024 px est d'abord réduite.", "Writes icons for Windows, macOS and Linux. An image larger than 1024 px is downscaled first.", "Escribe iconos para Windows, macOS y Linux. Una imagen de más de 1024 px se reduce primero.", "Scrive icone per Windows, macOS e Linux. Un'immagine oltre 1024 px viene prima ridotta."]),
     // réglages
     ("paths", ["Images", "Images", "Imágenes", "Immagini"]),
     ("mode", ["Mode", "Mode", "Modo", "Modalità"]),
@@ -113,7 +134,24 @@ const TABLE: &[Row] = &[
     ("filter", ["Lissage", "Resampling", "Suavizado", "Ricampionamento"]),
     ("nearest", ["aucun (pixel art)", "none (pixel art)", "ninguno (pixel art)", "nessuno (pixel art)"]),
     ("color", ["Couleur du fond", "Background colour", "Color del fondo", "Colore di sfondo"]),
-    ("matte_color.tolerance", ["Tolérance", "Tolerance", "Tolerancia", "Tolleranza"]),
+    ("matte.tolerance", ["Tolérance", "Tolerance", "Tolerancia", "Tolleranza"]),
+    ("ai_short", ["IA", "AI", "IA", "IA"]),
+    ("method", ["Méthode", "Method", "Método", "Metodo"]),
+    ("simple", ["Simple : fond uni", "Simple: solid background", "Simple: fondo liso", "Semplice: sfondo uniforme"]),
+    ("matte.ai", ["IA : n'importe quel fond", "AI: any background", "IA: cualquier fondo", "IA: qualsiasi sfondo"]),
+    ("resize.filter_value", ["Classique", "Classic", "Clásico", "Classico"]),
+    ("resize.ai", ["IA : invente des détails", "AI: adds detail", "IA: inventa detalles", "IA: inventa dettagli"]),
+    ("4x-ClearRealityV1", ["ClearReality ×4 : très rapide", "ClearReality ×4: very fast", "ClearReality ×4: muy rápido", "ClearReality ×4: molto veloce"]),
+    ("RealESRGAN_x4", ["Real-ESRGAN ×4 : lisse, photos abîmées", "Real-ESRGAN ×4: smooth, damaged photos", "Real-ESRGAN ×4: suave, fotos dañadas", "Real-ESRGAN ×4: morbido, foto rovinate"]),
+    ("RealESRGAN_x2plus", ["Real-ESRGAN ×2 : petit agrandissement", "Real-ESRGAN ×2: small enlargement", "Real-ESRGAN ×2: ampliación pequeña", "Real-ESRGAN ×2: piccolo ingrandimento"]),
+    ("4x-UltraSharp", ["UltraSharp ×4 : détails très nets", "UltraSharp ×4: very sharp detail", "UltraSharp ×4: detalles muy nítidos", "UltraSharp ×4: dettagli molto nitidi"]),
+    ("4x_foolhardy_Remacri", ["Remacri ×4 : photo naturelle", "Remacri ×4: natural photo", "Remacri ×4: foto natural", "Remacri ×4: foto naturale"]),
+    ("4x-AnimeSharp", ["AnimeSharp ×4 : dessins, logos, texte", "AnimeSharp ×4: drawings, logos, text", "AnimeSharp ×4: dibujos, logos, texto", "AnimeSharp ×4: disegni, loghi, testo"]),
+    ("4xNomosWebPhoto_RealPLKSR", ["Nomos WebPhoto ×4 : photos du web", "Nomos WebPhoto ×4: web photos", "Nomos WebPhoto ×4: fotos de la web", "Nomos WebPhoto ×4: foto dal web"]),
+    ("no_model", ["Aucun modèle d'agrandissement installé. Les fichiers .onnx vont dans le dossier .pov-nodes/upscalers de ton dossier personnel (voir le README).", "No upscale model installed. The .onnx files go into the .pov-nodes/upscalers folder of your home folder (see the README).", "Ningún modelo de ampliación instalado. Los archivos .onnx van en la carpeta .pov-nodes/upscalers de tu carpeta personal (ver el README).", "Nessun modello di ingrandimento installato. I file .onnx vanno nella cartella .pov-nodes/upscalers della tua cartella personale (vedi il README)."]),
+    ("missing_model", ["modèle d'agrandissement non installé", "upscale model not installed", "modelo de ampliación no instalado", "modello di ingrandimento non installato"]),
+    ("upscale_not_needed", ["l'image est déjà assez grande : le modèle IA n'a pas servi", "the image is already large enough: the AI model was not used", "la imagen ya es bastante grande: no se usó el modelo IA", "l'immagine è già abbastanza grande: il modello IA non è servito"]),
+    ("text", ["Texte", "Text", "Texto", "Testo"]),
     ("crop.tolerance", ["Tolérance alpha", "Alpha tolerance", "Tolerancia alfa", "Tolleranza alfa"]),
     ("erode", ["Rogner le contour (px)", "Trim the outline (px)", "Recortar el contorno (px)", "Riduci il contorno (px)"]),
     ("feather", ["Adoucir le bord (px)", "Feather the edge (px)", "Suavizar el borde (px)", "Sfuma il bordo (px)"]),
@@ -128,7 +166,18 @@ const TABLE: &[Row] = &[
     ("ico", ["Icône Windows (.ico)", "Windows icon (.ico)", "Icono Windows (.ico)", "Icona Windows (.ico)"]),
     ("icns", ["Icône macOS (.icns)", "macOS icon (.icns)", "Icono macOS (.icns)", "Icona macOS (.icns)"]),
     ("hicolor", ["Jeu d'icônes Linux", "Linux icon set", "Conjunto de iconos Linux", "Set di icone Linux"]),
-    ("png", ["PNG pleine résolution", "Full-resolution PNG", "PNG a resolución completa", "PNG a piena risoluzione"]),
+    ("format", ["Format", "Format", "Formato", "Formato"]),
+    ("save.auto", ["Automatique : PNG si transparence, sinon JPEG", "Automatic: PNG if transparent, else JPEG", "Automático: PNG si hay transparencia, si no JPEG", "Automatico: PNG se c'è trasparenza, altrimenti JPEG"]),
+    ("save.png", ["PNG", "PNG", "PNG", "PNG"]),
+    ("jpeg", ["JPEG", "JPEG", "JPEG", "JPEG"]),
+    ("webp", ["WebP", "WebP", "WebP", "WebP"]),
+    ("quality", ["Qualité", "Quality", "Calidad", "Qualità"]),
+    ("save_icon.name", ["Nom ({stem} = nom de l'image)", "Name ({stem} = image name)", "Nombre ({stem} = nombre de la imagen)", "Nome ({stem} = nome dell'immagine)"]),
+    ("icon_downscaled", ["image réduite à 1024 px : une icône ne va pas au-delà", "image downscaled to 1024 px: an icon never goes beyond", "imagen reducida a 1024 px: un icono no va más allá", "immagine ridotta a 1024 px: un'icona non va oltre"]),
+    ("jpeg_flattened", ["le JPEG n'a pas de transparence : les zones transparentes deviennent blanches", "JPEG has no transparency: transparent areas turn white", "JPEG no tiene transparencia: las zonas transparentes se vuelven blancas", "JPEG non ha trasparenza: le aree trasparenti diventano bianche"]),
+    ("source_kept", ["l'image d'origine n'est pas remplacée : « -2 » est ajouté au nom", "the original image is not overwritten: \"-2\" is added to the name", "la imagen original no se reemplaza: se añade «-2» al nombre", "l'immagine originale non viene sostituita: «-2» è aggiunto al nome"]),
+    ("ico_sizes_skipped", ["les tailles ICO plus grandes que l'image ne seront pas écrites", "ICO sizes larger than the image will not be written", "los tamaños ICO mayores que la imagen no se escribirán", "le dimensioni ICO maggiori dell'immagine non verranno scritte"]),
+    ("crop_noop", ["recadrage sans effet : aucune zone transparente", "crop has no effect: no transparent area", "encuadre sin efecto: ninguna zona transparente", "ritaglio senza effetto: nessuna area trasparente"]),
     ("png_square", ["PNG carré", "Square PNG", "PNG cuadrado", "PNG quadrato"]),
     ("dir", ["Dossier", "Folder", "Carpeta", "Cartella"]),
     ("save.name", ["Nom ({stem} = nom de l'image)", "Name ({stem} = image name)", "Nombre ({stem} = nombre de la imagen)", "Nome ({stem} = nome dell'immagine)"]),
@@ -166,7 +215,10 @@ pub fn t(lang: Lang, key: &'static str) -> &'static str {
 }
 
 pub fn node_title(lang: Lang, spec: &NodeSpec) -> String {
-    find(lang, &spec.type_).unwrap_or(&spec.title).to_string()
+    find(lang, &format!("{}.title", spec.type_))
+        .or_else(|| find(lang, &spec.type_))
+        .unwrap_or(&spec.title)
+        .to_string()
 }
 
 pub fn node_help(lang: Lang, spec: &NodeSpec) -> String {
@@ -190,8 +242,11 @@ pub fn choice_label(lang: Lang, type_: &str, value: &str) -> String {
     if value == "fit" {
         return t(lang, "fit_value").to_string();
     }
-    if type_ == "matte_ai" {
+    if type_ == "matte" && value != "simple" && value != "ai" {
         return crate::i18n::model_label(crate::i18n::strings(lang), value).to_string();
+    }
+    if type_ == "resize" && value == "filter" {
+        return t(lang, "resize.filter_value").to_string();
     }
     find(lang, &format!("{type_}.{value}"))
         .or_else(|| find(lang, value))
@@ -227,14 +282,23 @@ pub fn summary(lang: Lang, node: &Node, spec: &NodeSpec) -> String {
             [one] => file_name(one),
             many => format!("{} {}", many.len(), t(lang, "files")),
         },
-        "resize" => match text("mode").as_str() {
-            "percent" => format!("{} %", text("percent")),
-            "max_side" => format!("≤ {} px", text("max_side")),
-            _ => format!("{} × {} px", text("width"), text("height")),
-        },
-        "matte_ai" => text("model"),
+        "resize" => {
+            let size = match text("mode").as_str() {
+                "percent" => format!("{} %", text("percent")),
+                "max_side" => format!("≤ {} px", text("max_side")),
+                _ => format!("{} × {} px", text("width"), text("height")),
+            };
+            if text("method") == "ai" {
+                let model = choice_label(lang, "resize", &text("model"));
+                let short = model.split(" : ").next().unwrap_or(&model);
+                format!("{size} · {}", short.split(": ").next().unwrap_or(short))
+            } else {
+                size
+            }
+        }
+        "matte" if text("method") == "ai" => format!("{} · {}", t(lang, "ai_short"), text("model")),
         "crop" => choice_label(lang, "crop", &text("mode")),
-        "matte_color" => match get("color") {
+        "matte" => match get("color") {
             Value::Array(c) => format!(
                 "#{}",
                 c.iter()
@@ -245,7 +309,11 @@ pub fn summary(lang: Lang, node: &Node, spec: &NodeSpec) -> String {
             Value::String(s) => format!("#{}", s.trim_start_matches('#')),
             _ => String::new(),
         },
-        "save" => get("formats")
+        "save" => match text("format").as_str() {
+            "auto" => t(lang, "auto").to_string(),
+            other => other.to_uppercase(),
+        },
+        "save_icon" => get("formats")
             .as_array()
             .map(|f| f.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
             .unwrap_or_default(),
@@ -266,6 +334,7 @@ mod tests {
             include_str!("canvas.rs"),
             include_str!("inspector.rs"),
             include_str!("text.rs"),
+            include_str!("../app.rs"),
         ];
         let mut seen = 0;
         for src in sources {

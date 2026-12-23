@@ -1,0 +1,525 @@
+{
+  "ok": true,
+  "nodes": [
+    {
+      "type": "load",
+      "title": "Load",
+      "help": "Load one or several image files. With several files the graph runs once per file (batch queue).",
+      "inputs": {},
+      "outputs": {
+        "image": "image"
+      },
+      "params": [
+        {
+          "name": "paths",
+          "kind": "paths",
+          "default": [],
+          "help": "Image file path(s).",
+          "extensions": [
+            "png",
+            "jpg",
+            "jpeg",
+            "bmp",
+            "webp",
+            "tif",
+            "tiff"
+          ]
+        }
+      ],
+      "slow": false,
+      "writes_files": false,
+      "previews": true,
+      "tags": [
+        "source"
+      ]
+    },
+    {
+      "type": "resize",
+      "title": "Size",
+      "help": "Shrink or enlarge the image. percent: scale factor; max_side: longest side in px; exact: width x height canvas, never distorted (fit = letterboxed, fill = centre-cropped). method ai: enlarge with an upscale model (Real-ESRGAN and the like), then reach the exact size; ignored when the image is already large enough.",
+      "inputs": {
+        "image": "image"
+      },
+      "outputs": {
+        "image": "image"
+      },
+      "params": [
+        {
+          "name": "mode",
+          "kind": "enum",
+          "default": "percent",
+          "help": "How the target size is given.",
+          "choices": [
+            "percent",
+            "max_side",
+            "exact"
+          ]
+        },
+        {
+          "name": "percent",
+          "kind": "int",
+          "default": 100,
+          "help": "Scale in % (mode percent). 50 halves, 200 doubles.",
+          "min": 1,
+          "max": 1600,
+          "soft_max": 400,
+          "when": {
+            "mode": [
+              "percent"
+            ]
+          }
+        },
+        {
+          "name": "max_side",
+          "kind": "int",
+          "default": 1024,
+          "help": "Longest side in px (mode max_side).",
+          "min": 1,
+          "max": 16384,
+          "soft_max": 4096,
+          "when": {
+            "mode": [
+              "max_side"
+            ]
+          }
+        },
+        {
+          "name": "width",
+          "kind": "int",
+          "default": 512,
+          "help": "Canvas width in px (mode exact).",
+          "min": 1,
+          "max": 16384,
+          "soft_max": 4096,
+          "when": {
+            "mode": [
+              "exact"
+            ]
+          }
+        },
+        {
+          "name": "height",
+          "kind": "int",
+          "default": 512,
+          "help": "Canvas height in px (mode exact).",
+          "min": 1,
+          "max": 16384,
+          "soft_max": 4096,
+          "when": {
+            "mode": [
+              "exact"
+            ]
+          }
+        },
+        {
+          "name": "fit",
+          "kind": "enum",
+          "default": "fit",
+          "help": "Mode exact: fit keeps the whole image (transparent bands), fill covers the canvas (centre crop).",
+          "choices": [
+            "fit",
+            "fill"
+          ],
+          "when": {
+            "mode": [
+              "exact"
+            ]
+          }
+        },
+        {
+          "name": "method",
+          "kind": "enum",
+          "default": "filter",
+          "help": "filter: classic resampling; ai: upscale model.",
+          "choices": [
+            "filter",
+            "ai"
+          ]
+        },
+        {
+          "name": "model",
+          "kind": "enum",
+          "default": "4x-ClearRealityV1",
+          "help": "Upscale model, without .onnx; `available` lists the installed ones.",
+          "choices": [
+            "4x-ClearRealityV1",
+            "RealESRGAN_x4",
+            "RealESRGAN_x2plus",
+            "4x-UltraSharp",
+            "4x_foolhardy_Remacri",
+            "4x-AnimeSharp",
+            "4xNomosWebPhoto_RealPLKSR"
+          ],
+          "open": true,
+          "available": [
+            "4x-ClearRealityV1",
+            "perso"
+          ],
+          "when": {
+            "method": [
+              "ai"
+            ]
+          }
+        },
+        {
+          "name": "gpu",
+          "kind": "bool",
+          "default": true,
+          "help": "Use the graphics card (DirectML); clean CPU fallback.",
+          "when": {
+            "method": [
+              "ai"
+            ]
+          }
+        },
+        {
+          "name": "filter",
+          "kind": "enum",
+          "default": "lanczos",
+          "help": "Resampling filter; nearest keeps pixel art crisp.",
+          "choices": [
+            "lanczos",
+            "bicubic",
+            "bilinear",
+            "nearest"
+          ],
+          "when": {
+            "method": [
+              "filter"
+            ]
+          }
+        }
+      ],
+      "slow": true,
+      "writes_files": false,
+      "previews": true,
+      "tags": [
+        "resize"
+      ],
+      "slow_when": {
+        "method": [
+          "ai"
+        ]
+      }
+    },
+    {
+      "type": "matte",
+      "title": "Cut out",
+      "help": "Make the background transparent. simple: remove a solid-colour background (only areas connected to the image border, so the same colour inside the subject is kept); ai: extract the subject with an AI model (rembg, runs locally; the first use of a model downloads its weights).",
+      "inputs": {
+        "image": "image"
+      },
+      "outputs": {
+        "image": "image"
+      },
+      "params": [
+        {
+          "name": "method",
+          "kind": "enum",
+          "default": "simple",
+          "help": "simple: solid background; ai: any background.",
+          "choices": [
+            "simple",
+            "ai"
+          ]
+        },
+        {
+          "name": "color",
+          "kind": "color",
+          "default": "auto",
+          "help": "Background colour [r, g, b] or \"RRGGBB\"; \"auto\" detects it from the image border.",
+          "auto": true,
+          "when": {
+            "method": [
+              "simple"
+            ]
+          }
+        },
+        {
+          "name": "tolerance",
+          "kind": "int",
+          "default": 25,
+          "help": "Colour tolerance 0-100.",
+          "min": 0,
+          "max": 100,
+          "when": {
+            "method": [
+              "simple"
+            ]
+          }
+        },
+        {
+          "name": "erode",
+          "kind": "int",
+          "default": 1,
+          "help": "Grow the removal into the subject by N px (kills haloed edges).",
+          "min": 0,
+          "max": 256,
+          "soft_max": 20,
+          "when": {
+            "method": [
+              "simple"
+            ]
+          }
+        },
+        {
+          "name": "feather",
+          "kind": "int",
+          "default": 1,
+          "help": "Alpha feathering radius in px.",
+          "min": 0,
+          "max": 64,
+          "soft_max": 10,
+          "when": {
+            "method": [
+              "simple"
+            ]
+          }
+        },
+        {
+          "name": "model",
+          "kind": "enum",
+          "default": "ben3",
+          "help": "rembg model id.",
+          "choices": [
+            "ben3",
+            "birefnet-general",
+            "isnet-general-use",
+            "u2net",
+            "inspyrenet"
+          ],
+          "open": true,
+          "when": {
+            "method": [
+              "ai"
+            ]
+          }
+        },
+        {
+          "name": "gpu",
+          "kind": "bool",
+          "default": false,
+          "help": "Try DirectML GPU acceleration (clean CPU fallback).",
+          "when": {
+            "method": [
+              "ai"
+            ]
+          }
+        }
+      ],
+      "slow": true,
+      "writes_files": false,
+      "previews": true,
+      "tags": [
+        "matte"
+      ],
+      "slow_when": {
+        "method": [
+          "ai"
+        ]
+      }
+    },
+    {
+      "type": "crop",
+      "title": "Crop",
+      "help": "Crop the image. auto: trim transparent edges (tiny specks are ignored); manual: keep a rectangle given in pixels of the incoming image; none: pass through.",
+      "inputs": {
+        "image": "image"
+      },
+      "outputs": {
+        "image": "image"
+      },
+      "params": [
+        {
+          "name": "mode",
+          "kind": "enum",
+          "default": "auto",
+          "help": "Cropping mode.",
+          "choices": [
+            "auto",
+            "manual",
+            "none"
+          ]
+        },
+        {
+          "name": "tolerance",
+          "kind": "int",
+          "default": 0,
+          "help": "Mode auto: alpha tolerance 0-100 (0 = only fully transparent pixels are trimmed).",
+          "min": 0,
+          "max": 100,
+          "when": {
+            "mode": [
+              "auto"
+            ]
+          }
+        },
+        {
+          "name": "padding",
+          "kind": "int",
+          "default": 0,
+          "help": "Mode auto: margin kept around the subject in px.",
+          "min": 0,
+          "max": 4096,
+          "soft_max": 64,
+          "when": {
+            "mode": [
+              "auto"
+            ]
+          }
+        },
+        {
+          "name": "rect",
+          "kind": "rect",
+          "default": null,
+          "help": "Mode manual: [x0, y0, x1, y1].",
+          "when": {
+            "mode": [
+              "manual"
+            ]
+          }
+        }
+      ],
+      "slow": false,
+      "writes_files": false,
+      "previews": true,
+      "tags": [
+        "crop"
+      ]
+    },
+    {
+      "type": "save",
+      "title": "Save image",
+      "help": "Write the image to a file. auto: PNG when the image has transparency, JPEG otherwise. The source image is never overwritten. For .ico / .icns / Linux icon sets, use save_icon.",
+      "inputs": {
+        "image": "image"
+      },
+      "outputs": {},
+      "params": [
+        {
+          "name": "format",
+          "kind": "enum",
+          "default": "auto",
+          "help": "File format; auto picks PNG or JPEG from the image.",
+          "choices": [
+            "auto",
+            "png",
+            "jpeg",
+            "webp"
+          ]
+        },
+        {
+          "name": "quality",
+          "kind": "int",
+          "default": 90,
+          "help": "JPEG / WebP quality 1-100.",
+          "min": 1,
+          "max": 100,
+          "when": {
+            "format": [
+              "auto",
+              "jpeg",
+              "webp"
+            ]
+          }
+        },
+        {
+          "name": "dir",
+          "kind": "dir",
+          "default": "",
+          "help": "Output folder; empty = next to the source file."
+        },
+        {
+          "name": "name",
+          "kind": "string",
+          "default": "{stem}",
+          "help": "Output base name; {stem} is the source file name."
+        }
+      ],
+      "slow": false,
+      "writes_files": true,
+      "previews": true,
+      "tags": []
+    },
+    {
+      "type": "save_icon",
+      "title": "Save icon",
+      "help": "Write icons. ico: Windows icon, transparency-safe at every size; icns: macOS icon; hicolor: Linux icon set; png_square: one square PNG at `size`. Images larger than 1024 px are downscaled first (a notice says so).",
+      "inputs": {
+        "image": "image"
+      },
+      "outputs": {},
+      "params": [
+        {
+          "name": "formats",
+          "kind": "flags",
+          "default": [
+            "ico"
+          ],
+          "help": "Icon formats to write.",
+          "choices": [
+            "ico",
+            "icns",
+            "hicolor",
+            "png_square"
+          ]
+        },
+        {
+          "name": "size",
+          "kind": "int",
+          "default": 256,
+          "help": "Largest icon size and square PNG side, in px.",
+          "min": 1,
+          "max": 1024
+        },
+        {
+          "name": "fit",
+          "kind": "enum",
+          "default": "fit",
+          "help": "fit keeps the whole image (transparent bands), fill covers the square (centre crop). Never distorted.",
+          "choices": [
+            "fit",
+            "fill"
+          ]
+        },
+        {
+          "name": "dir",
+          "kind": "dir",
+          "default": "",
+          "help": "Output folder; empty = next to the source file."
+        },
+        {
+          "name": "name",
+          "kind": "string",
+          "default": "{stem}",
+          "help": "Output base name; {stem} is the source file name."
+        }
+      ],
+      "slow": false,
+      "writes_files": true,
+      "previews": true,
+      "tags": []
+    },
+    {
+      "type": "note",
+      "title": "Note",
+      "help": "A text on the canvas, to document a workflow. Not linked to anything, never run.",
+      "inputs": {},
+      "outputs": {},
+      "params": [
+        {
+          "name": "text",
+          "kind": "text",
+          "default": "",
+          "help": "What the note says."
+        }
+      ],
+      "slow": false,
+      "writes_files": false,
+      "previews": false,
+      "tags": [
+        "note"
+      ]
+    }
+  ]
+}

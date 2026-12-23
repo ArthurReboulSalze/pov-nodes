@@ -1,11 +1,13 @@
 {
-  "version": 1,
+  "version": 2,
   "name": "solid-background",
   "description": "Remove a solid-colour background (auto-detected from the image border), trim, write a .ico and the full-resolution PNG.",
+  "icon": "leaf",
   "nodes": {
     "load": {"type": "load", "params": {"paths": []}},
-    "matte": {"type": "matte_color", "params": {"color": "auto"}, "in": "load"},
+    "matte": {"type": "matte", "params": {"method": "simple", "color": "auto"}, "in": "load"},
     "crop": {"type": "crop", "params": {"mode": "auto"}, "in": "matte"},
-    "save": {"type": "save", "params": {"formats": ["ico", "png"]}, "in": "crop"}
+    "icon": {"type": "save_icon", "params": {"formats": ["ico"]}, "in": "crop"},
+    "save": {"type": "save", "params": {"format": "png"}, "in": "crop"}
   }
 }

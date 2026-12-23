@@ -11,17 +11,18 @@ mod inspector;
 pub mod model;
 mod text;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32};
+use eframe::egui::{self, Color32, Vec2};
 use image::RgbaImage;
 use serde_json::{json, Value};
 
 use self::canvas::{Action, Canvas, NodeView, Selection, BLUE, GREEN, ORANGE, RED};
-use self::model::{Catalog, Doc, NodeSpec};
-use self::text::t;
+use self::model::{Catalog, Doc, NodeSpec, With};
+pub use self::inspector::help;
+pub use self::text::t;
 use crate::i18n::Lang;
 
 const THUMB_SIDE: u32 = 360;
@@ -30,6 +31,17 @@ const LARGE_SIDE: u32 = 1000;
 const SETTLE: Duration = Duration::from_millis(150);
 const AUTOSAVE: Duration = Duration::from_millis(800);
 const UNDO_MAX: usize = 100;
+
+/// Case d'une brique dans le volet, et hauteur du volet autour des cases.
+const TILE: Vec2 = Vec2::new(80.0, 82.0);
+const TILE_GAP: f32 = 6.0;
+/// Place entre les briques et les presets, trait compris.
+const SECTION_GAP: f32 = 22.0;
+const PALETTE_BASE: f32 = 42.0;
+const PALETTE_CLOSED: f32 = 30.0;
+const PALETTE_HANDLE: &str = "flow-palette-handle";
+/// Glissements des panneaux (secondes) : visibles, jamais une attente.
+const SLIDE: f32 = 0.12;
 
 #[derive(Clone, Debug)]
 struct Issue {
@@ -65,11 +77,17 @@ enum Request {
     Preset(String),
     PresetSave(String),
     PresetDelete(String),
+    Icons,
+    /// Document à ouvrir, une fois remis au format courant par le moteur
+    /// (nom à lui donner ; premier document de la session ?).
+    Upgrade(Option<String>, bool),
 }
 
 struct Thumb {
     signature: String,
     state: ThumbState,
+    /// Remarques du moteur sur ce que montre la vignette : (code, message).
+    notices: Vec<(String, String)>,
 }
 
 #[derive(PartialEq)]
@@ -93,12 +111,16 @@ pub(crate) struct Large {
 struct Preset {
     name: String,
     description: String,
+    icon: String,
     builtin: bool,
 }
 
 struct SaveDialog {
     name: String,
     description: String,
+    icon: String,
+    /// Pourquoi le moteur a refusé la tentative précédente.
+    refused: Option<String>,
 }
 
 /// Ce que la vue demande à l'application.
@@ -121,6 +143,31 @@ pub struct FlowView {
     /// Image montrée par les aperçus, par brique Charger (défaut : la
     /// première de sa liste).
     pub(crate) shown_files: HashMap<String, String>,
+    /// Pictogrammes des briques, par type (« _default » : les autres).
+    icons: HashMap<String, egui::TextureHandle>,
+    /// Pictogrammes à donner aux presets, par nom.
+    preset_icons: BTreeMap<String, egui::TextureHandle>,
+    /// Note cliquée : son champ de texte prend le clavier.
+    pub(crate) write_in: Option<String>,
+    /// Volet des briques déplié ?
+    pub palette_open: bool,
+    /// Hauteur du volet choisie à la main (None : ajustée aux rangées).
+    pub palette_height: Option<f32>,
+    /// Hauteur du volet au dernier affichage.
+    palette_shown: f32,
+    palette_rect: egui::Rect,
+    /// Le panneau de droite ne sort que pour la brique cliquée.
+    pub panel_auto: bool,
+    pub(crate) panel_open: bool,
+    /// Brique montrée par le panneau, encore visible pendant qu'il se range.
+    inspected: Option<String>,
+    pub options_open: bool,
+    /// Brique en train d'être glissée depuis le volet.
+    palette_drag: Option<String>,
+    /// Largeur du panneau de droite au dernier affichage.
+    pub(crate) inspector_width: f32,
+    /// Hauteur de son contenu.
+    pub(crate) inspector_height: f32,
     issues: Vec<Issue>,
     valid: bool,
     canvas: Canvas,
@@ -151,6 +198,8 @@ pub struct FlowView {
 
     presets: Vec<Preset>,
     save_dialog: Option<SaveDialog>,
+    /// Saisie envoyée, rouverte si le moteur la refuse.
+    saving: Option<SaveDialog>,
     delete_dialog: Option<String>,
 
     session: Option<PathBuf>,
@@ -179,6 +228,20 @@ impl FlowView {
             checker: None,
             file_status: HashMap::new(),
             shown_files: HashMap::new(),
+            icons: HashMap::new(),
+            preset_icons: BTreeMap::new(),
+            write_in: None,
+            palette_open: true,
+            palette_height: None,
+            palette_shown: 0.0,
+            palette_rect: egui::Rect::NOTHING,
+            panel_auto: true,
+            panel_open: false,
+            inspected: None,
+            options_open: false,
+            palette_drag: None,
+            inspector_width: 0.0,
+            inspector_height: 0.0,
             issues: Vec::new(),
             valid: false,
             canvas: Canvas::default(),
@@ -202,6 +265,7 @@ impl FlowView {
             stopping: false,
             presets: Vec::new(),
             save_dialog: None,
+            saving: None,
             delete_dialog: None,
             session,
             session_doc: Doc::default(),
@@ -240,6 +304,8 @@ impl FlowView {
         }
     }
 
+    /// Ouvre un fichier de workflow. Il passe d'abord par le moteur, qui
+    /// remet les anciens documents au format courant.
     fn open_file(&mut self, lang: Lang, path: &Path) {
         let read = std::fs::read_to_string(path)
             .map_err(|e| e.to_string())
@@ -249,7 +315,10 @@ impl FlowView {
             });
         let name = path.file_stem().map(|s| s.to_string_lossy().to_string());
         match read {
-            Ok(v) => self.open_json(lang, &v, name.as_deref()),
+            Ok(v) => self.send(
+                Request::Upgrade(name, false),
+                json!({"op": "upgrade", "workflow": v}),
+            ),
             Err(e) => self.say(format!("{}{e}", t(lang, "bad_workflow")), RED),
         }
     }
@@ -327,6 +396,30 @@ impl FlowView {
         self.say(words, if ignored.is_empty() { GREEN } else { ORANGE });
     }
 
+    /// État du workflow pour la barre du bas : (texte, détail, couleur).
+    pub fn status(&self, lang: Lang) -> Option<(String, Option<String>, Color32)> {
+        if !self.ready() || self.mode != Mode::Idle {
+            return None;
+        }
+        if self.issues.is_empty() {
+            return self.valid.then(|| (t(lang, "all_good").to_string(), None, GREEN));
+        }
+        let detail: Vec<String> = self.issues.iter().map(|i| self.issue_text(lang, i)).collect();
+        let color = if self.issues.iter().any(|i| i.blocking) { RED } else { ORANGE };
+        let words = format!("{} ({})", t(lang, "problems"), detail.len());
+        Some((words, Some(detail.join("\n")), color))
+    }
+
+    fn issue_text(&self, lang: Lang, i: &Issue) -> String {
+        let name = i
+            .node
+            .as_ref()
+            .and_then(|id| self.spec_of(id))
+            .map(|s| format!("{} : ", text::node_title(lang, s)))
+            .unwrap_or_default();
+        format!("{name}{}", text::issue(lang, &i.code, &i.message))
+    }
+
     fn say(&mut self, text: String, color: Color32) {
         self.note = Some((text, None, color));
     }
@@ -401,6 +494,7 @@ impl FlowView {
             if engine {
                 self.send(Request::Nodes, json!({"op": "nodes"}));
                 self.send(Request::Presets, json!({"op": "presets"}));
+                self.send(Request::Icons, json!({"op": "icons"}));
             }
         }
         if !engine {
@@ -440,9 +534,11 @@ impl FlowView {
                 .get(id)
                 .is_none_or(|t| t.signature != seen.signature(id))
         };
+        // grand aperçu : seulement s'il y a un panneau pour le montrer
         let shown = self
             .selected
             .as_ref()
+            .filter(|_| self.panel_open)
             .and_then(Selection::node)
             .and_then(|id| self.preview_node(id))
             .filter(|id| self.doc.ready(id, &self.catalog));
@@ -467,7 +563,7 @@ impl FlowView {
                 .order()
                 .into_iter()
                 .filter(|id| {
-                    self.spec_of(id).is_some_and(|s| !s.outputs.is_empty())
+                    self.spec_of(id).is_some_and(NodeSpec::shows_image)
                         && self.doc.ready(id, &self.catalog)
                 })
                 .find(|id| stale(self, id))
@@ -525,7 +621,7 @@ impl FlowView {
     /// ou regarde une brique d'écriture.
     pub(crate) fn preview_node(&self, id: &str) -> Option<String> {
         let n = self.doc.node(id)?;
-        let incoming = self.spec_of(id)?.outputs.is_empty()
+        let incoming = !self.spec_of(id)?.shows_image()
             || self.tools.pick.as_deref() == Some(id)
             || self.draws_rect(id);
         if incoming {
@@ -645,10 +741,30 @@ impl FlowView {
             Request::Nodes if ok => match Catalog::from_value(&v["nodes"]) {
                 Ok(c) => {
                     self.catalog = c;
-                    self.first_document(lang);
+                    if let Some(doc) = self.initial.take() {
+                        let msg = json!({"op": "upgrade", "workflow": doc});
+                        self.send(Request::Upgrade(None, true), msg);
+                    }
                 }
                 Err(e) => self.say(e, RED),
             },
+            Request::Upgrade(_, true) if ok => self.start_with(lang, &v["workflow"]),
+            Request::Upgrade(name, false) if ok => {
+                self.open_json(lang, &v["workflow"], name.as_deref());
+            }
+            Request::Icons if ok => {
+                let pictures = |key: &str| -> Vec<(String, egui::TextureHandle)> {
+                    let all = v[key].as_object().into_iter().flatten();
+                    all.filter_map(|(name, png)| {
+                        let rgba = crate::app::decode_rgba(png.as_str()?).ok()?;
+                        let tex = crate::app::make_texture(ctx, &format!("{key}-{name}"), &rgba);
+                        Some((name.clone(), tex))
+                    })
+                    .collect()
+                };
+                self.icons = pictures("icons").into_iter().collect();
+                self.preset_icons = pictures("preset_icons").into_iter().collect();
+            }
             Request::Validate if ok => {
                 self.valid = v["valid"] == json!(true);
                 self.issues = ["errors", "warnings"]
@@ -680,12 +796,21 @@ impl FlowView {
                     .map(|p| Preset {
                         name: p["name"].as_str().unwrap_or("").into(),
                         description: p["description"].as_str().unwrap_or("").into(),
+                        icon: p["icon"].as_str().unwrap_or("").into(),
                         builtin: p["builtin"] == json!(true),
                     })
                     .collect();
             }
             Request::Preset(name) if ok => self.open_json(lang, &v["workflow"], Some(&name)),
+            Request::PresetSave(_) if !ok => {
+                self.save_dialog = self.saving.take();
+                match self.save_dialog.as_mut() {
+                    Some(d) => d.refused = Some(error()),
+                    None => self.say(error(), RED),
+                }
+            }
             Request::PresetSave(name) if ok => {
+                self.saving = None;
                 self.say(format!("{}{name}", t(lang, "preset_saved")), GREEN);
                 self.send(Request::Presets, json!({"op": "presets"}));
             }
@@ -699,10 +824,9 @@ impl FlowView {
         true
     }
 
-    /// Le catalogue vient d'arriver : ouvre le travail gardé.
-    fn first_document(&mut self, lang: Lang) {
-        let Some(v) = self.initial.take() else { return };
-        match Doc::from_json(&v, &self.catalog) {
+    /// Premier document de la session : le travail gardé, ou celui de départ.
+    fn start_with(&mut self, lang: Lang, v: &Value) {
+        match Doc::from_json(v, &self.catalog) {
             Ok(doc) => {
                 self.committed = doc.clone();
                 self.session_doc = doc.clone();
@@ -723,8 +847,13 @@ impl FlowView {
     ) {
         let image = v["png_b64"].as_str().map(crate::app::decode_rgba);
         let state = match image {
+            // la brique fautive : celle qui a échoué, ou celle que la
+            // validation refuse
             _ if !ok => ThumbState::Failed(
-                v["node"].as_str().map(str::to_string),
+                v["node"]
+                    .as_str()
+                    .or(v["errors"][0]["node"].as_str())
+                    .map(str::to_string),
                 v["error"].as_str().unwrap_or("?").to_string(),
             ),
             None => ThumbState::Pending,
@@ -746,7 +875,13 @@ impl FlowView {
                 ThumbState::Ready
             }
         };
-        self.thumbs.insert(node, Thumb { signature, state });
+        let notices = v["notices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|n| Some((n["code"].as_str()?.into(), n["message"].as_str()?.into())))
+            .collect();
+        self.thumbs.insert(node, Thumb { signature, state, notices });
     }
 
     fn on_event(
@@ -881,8 +1016,17 @@ impl FlowView {
                 busy: self.busy_node.as_ref() == Some(&n.id),
                 done: self.done_nodes.contains(&n.id),
                 error: self.run_errors.get(&n.id).cloned(),
+                icon: self.icons.get(&n.type_).or(self.icons.get("_default")).cloned(),
                 ..NodeView::default()
             };
+            if spec.is_note() {
+                let words = spec.params.first().map(|p| n.value(p));
+                let words = words.as_ref().and_then(Value::as_str).unwrap_or("").trim_end();
+                let empty = words.is_empty();
+                view.note = Some(if empty { t(lang, "note_empty") } else { words }.to_string());
+                views.insert(n.id.clone(), view);
+                continue;
+            }
             let paths = n.paths();
             if let Some(path) = self.shown_file(&n.id).filter(|_| paths.len() > 1) {
                 let at = paths.iter().position(|p| *p == path).unwrap_or(0) + 1;
@@ -895,9 +1039,17 @@ impl FlowView {
                 .filter(|i| i.node.as_ref() == Some(&n.id))
                 .map(|i| (i.blocking, text::issue(lang, &i.code, &i.message)))
                 .collect();
+            // ce que le moteur signale sur l'image montrée (réduction pour une
+            // icône, transparence perdue en JPEG…) : simple avertissement
+            if let Some(thumb) = self.thumbs.get(&n.id) {
+                let said = |(code, message): &(String, String)| {
+                    (false, text::issue(lang, code, message))
+                };
+                view.issues.extend(thumb.notices.iter().map(said));
+            }
             if self.doc.ready(&n.id, &self.catalog) {
                 match self.thumbs.get(&n.id).map(|t| &t.state) {
-                    Some(ThumbState::Pending) if spec.slow => view.extract = !view.busy,
+                    Some(ThumbState::Pending) if spec.is_slow(n) => view.extract = !view.busy,
                     Some(ThumbState::Pending) => view.caption = Some(t(lang, "waiting").into()),
                     Some(ThumbState::Failed(who, e)) => {
                         // le message va sur la brique fautive, pas sur la suite
@@ -915,7 +1067,7 @@ impl FlowView {
                         }
                     }
                 }
-                if view.busy && spec.slow {
+                if view.busy && spec.is_slow(n) {
                     view.caption = Some(self.busy_text.unwrap_or(t(lang, "working")).into());
                 }
             } else {
@@ -940,17 +1092,10 @@ impl FlowView {
         self.toolbar(ui, lang, &mut demands);
         self.dialogs(ui.ctx(), lang);
 
-        let mut actions = egui::Panel::right("flow-inspector")
-            .resizable(true)
-            .default_size(340.0)
-            .size_range(300.0..=720.0)
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .auto_shrink(false)
-                    .show(ui, |ui| self.inspector(ui, lang))
-                    .inner
-            })
-            .inner;
+        // le volet d'abord : il garde toute la largeur, et rien n'y bouge
+        // quand le panneau de droite entre ou sort
+        self.palette(ui, lang);
+        let mut actions = self.side_panel(ui, lang);
         let frame = egui::Frame::NONE;
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             actions.extend(self.canvas.show(
@@ -967,10 +1112,29 @@ impl FlowView {
             match a {
                 Action::Extract(id) => self.extract(id),
                 Action::Note(words) => self.say(words.into(), ORANGE),
+                Action::Inspect(id) => {
+                    if self.spec_of(&id).is_some_and(NodeSpec::is_note) {
+                        self.write_in = Some(id.clone());
+                    }
+                    if !self.panel_open {
+                        let until = ui.input(|i| i.time) + 0.6;
+                        self.canvas.keep = Some((id, until));
+                    }
+                    self.panel_open = true;
+                }
+                Action::Away => self.panel_open = false,
             }
         }
-        if self.save_dialog.is_none() && self.delete_dialog.is_none() {
+        self.palette_handle(ui, lang);
+        self.drag_from_palette(ui, lang);
+        let chosen = self.selected.as_ref().and_then(Selection::node);
+        let had_node = chosen.is_some();
+        if self.save_dialog.is_none() && self.delete_dialog.is_none() && !self.options_open {
             self.keys(ui.ctx());
+        }
+        // brique supprimée, ou Échap : plus rien à régler
+        if had_node && self.selected.as_ref().and_then(Selection::node).is_none() {
+            self.panel_open = false;
         }
         let (down, typing) = (
             ui.input(|i| i.pointer.any_down()),
@@ -1026,7 +1190,331 @@ impl FlowView {
         }
     }
 
-    /// Ajout depuis la barre : à la suite de la brique choisie si possible.
+    /// Panneau de droite. En mode automatique il glisse vers la droite dès
+    /// qu'on clique à côté d'une brique.
+    fn side_panel(&mut self, ui: &mut egui::Ui, lang: Lang) -> Vec<Action> {
+        if !self.panel_auto {
+            self.panel_open = true;
+        }
+        if let Some(id) = self.selected.as_ref().and_then(Selection::node) {
+            self.inspected = Some(id.to_string());
+        } else if self.panel_open {
+            self.inspected = None;
+        }
+        let mut open = self.panel_open;
+        let panel = egui::Panel::right("flow-inspector")
+            .resizable(true)
+            .default_size(340.0)
+            .size_range(300.0..=720.0)
+            .show_collapsible(ui, &mut open, |ui| {
+                let area = egui::ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| self.inspector(ui, lang));
+                self.inspector_height = area.content_size.y;
+                area.inner
+            });
+        self.panel_open = open;
+        self.inspector_width = panel.as_ref().map_or(0.0, |p| p.response.rect.width());
+        panel.map(|p| p.inner).unwrap_or_default()
+    }
+
+    /// Partage du volet : (colonnes de briques, colonnes de presets,
+    /// rangées). Chaque partie a une largeur à la mesure de son contenu.
+    fn palette_split(&self, width: f32) -> (usize, usize, usize) {
+        let nodes = self.catalog.0.len().max(1);
+        let presets = self.presets.len() + 1; // et la case « enregistrer »
+        let step = TILE.x + TILE_GAP;
+        let columns = ((width - 16.0 - SECTION_GAP + TILE_GAP) / step).floor().max(2.0) as usize;
+        if columns >= nodes + presets {
+            return (nodes, presets, 1);
+        }
+        // le partage qui demande le moins de rangées
+        (1..columns)
+            .map(|a| {
+                let b = columns - a;
+                (a, b, nodes.div_ceil(a).max(presets.div_ceil(b)))
+            })
+            .min_by_key(|(a, b, rows)| (*rows, (a * presets).abs_diff(b * nodes)))
+            .unwrap_or((1, 1, nodes.max(presets)))
+    }
+
+    /// Hauteur qu'il faut au volet pour montrer toutes ses rangées.
+    fn palette_fit(&self, width: f32) -> f32 {
+        let rows = self.palette_split(width).2.clamp(1, 3) as f32;
+        PALETTE_BASE + rows * TILE.y + (rows - 1.0) * TILE_GAP
+    }
+
+    /// Volet rétractable, en bas du canevas : toutes les briques, avec leur
+    /// pictogramme. Un clic ajoute, un glisser pose à l'endroit voulu. Sa
+    /// hauteur suit le nombre de rangées, ou se tire à la main.
+    fn palette(&mut self, ui: &mut egui::Ui, lang: Lang) {
+        let ctx = ui.ctx().clone();
+        let bottom = ui.available_rect_before_wrap().bottom();
+        let least = PALETTE_BASE + TILE.y;
+        let most = (ui.available_height() * 0.7).max(least);
+        let fit = self.palette_fit(ui.available_width());
+
+        // le bord haut se tire ; il est écouté avant d'afficher le volet pour
+        // que celui-ci suive le pointeur sans une image de retard
+        let handle = egui::Id::unique(PALETTE_HANDLE);
+        let grip = ctx.read_response(handle);
+        let pulled = grip.as_ref().filter(|r| r.dragged()).and_then(|r| r.interact_pointer_pos());
+        if let Some(p) = pulled {
+            let wanted = bottom - p.y;
+            self.palette_open = wanted > least * 0.6;
+            if self.palette_open {
+                self.palette_height = Some(wanted.clamp(least, most));
+            }
+        }
+        if grip.is_some_and(|r| r.double_clicked()) {
+            self.palette_height = None;
+            self.palette_open = true;
+        }
+        let target = if self.palette_open {
+            self.palette_height.unwrap_or(fit).clamp(least, most)
+        } else {
+            PALETTE_CLOSED
+        };
+        let slide = if pulled.is_some() { 0.0 } else { SLIDE };
+        let height = ctx.animate_value_with_time(handle.with("height"), target, slide).round();
+        self.palette_shown = height;
+
+        let (node_columns, preset_columns, _) = self.palette_split(ui.available_width());
+        let width_of = |columns: usize| columns as f32 * (TILE.x + TILE_GAP) - TILE_GAP;
+        let (mut clicked, mut dragged) = (None, None);
+        let (mut load, mut delete, mut save) = (None, None, false);
+        let panel = egui::Panel::bottom("flow-palette").resizable(false).exact_size(height);
+        let shown = panel.show(ui, |ui| {
+            ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect().expand(8.0)));
+            ui.add_space(3.0);
+            ui.horizontal(|ui| {
+                let (r, arrow) = ui.allocate_exact_size(Vec2::splat(14.0), egui::Sense::click());
+                let label = ui.add(egui::Label::new(t(lang, "palette")).sense(egui::Sense::click()));
+                let (c, h) = (r.center(), 4.0);
+                let points = if self.palette_open {
+                    vec![c + Vec2::new(-h, -h / 2.0), c + Vec2::new(h, -h / 2.0), c + Vec2::new(0.0, h)]
+                } else {
+                    vec![c + Vec2::new(-h / 2.0, -h), c + Vec2::new(h, 0.0), c + Vec2::new(-h / 2.0, h)]
+                };
+                let color = ui.visuals().text_color();
+                ui.painter().add(egui::Shape::convex_polygon(points, color, egui::Stroke::NONE));
+                if arrow.clicked() || label.clicked() {
+                    self.palette_open = !self.palette_open;
+                }
+                if self.palette_open {
+                    let left = ui.max_rect().left() + width_of(node_columns);
+                    let room = (left - ui.cursor().left()).max(0.0);
+                    let words = egui::RichText::new(t(lang, "palette_hint")).weak();
+                    let size = Vec2::new(room, ui.available_height());
+                    ui.allocate_ui(size, |ui| ui.add(egui::Label::new(words).truncate()));
+                    // titre des presets, au-dessus de leurs cases
+                    let at = egui::Pos2::new(left + SECTION_GAP, r.center().y);
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    let v = ui.visuals();
+                    let title = ui.painter().text(
+                        at,
+                        egui::Align2::LEFT_CENTER,
+                        t(lang, "presets"),
+                        font.clone(),
+                        v.text_color(),
+                    );
+                    ui.painter().text(
+                        title.right_center() + Vec2::new(8.0, 0.0),
+                        egui::Align2::LEFT_CENTER,
+                        t(lang, "preset_hint"),
+                        font,
+                        v.weak_text_color(),
+                    );
+                }
+            });
+            if height <= PALETTE_CLOSED {
+                return;
+            }
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .min_scrolled_height(0.0)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(TILE_GAP);
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(width_of(node_columns));
+                            for row in self.catalog.0.chunks(node_columns) {
+                                ui.horizontal(|ui| {
+                                    for spec in row {
+                                        let own = self.icons.get(&spec.type_);
+                                        let resp = tile(
+                                            ui,
+                                            tile_id(&spec.type_),
+                                            own.or(self.icons.get("_default")),
+                                            canvas::tag_color(spec),
+                                            &text::node_title(lang, spec),
+                                        )
+                                        .on_hover_text(text::node_help(lang, spec))
+                                        .on_hover_cursor(egui::CursorIcon::Grab);
+                                        if resp.clicked() {
+                                            clicked = Some(spec.type_.clone());
+                                        }
+                                        if resp.drag_started() {
+                                            dragged = Some(spec.type_.clone());
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                        let (gap, _) = ui.allocate_exact_size(
+                            Vec2::new(SECTION_GAP - 2.0 * TILE_GAP, TILE.y),
+                            egui::Sense::hover(),
+                        );
+                        let v = ui.visuals().widgets.noninteractive.bg_stroke;
+                        let y = ui.clip_rect().y_range().shrink(4.0);
+                        ui.painter().vline(gap.center().x, y, v);
+                        ui.vertical(|ui| {
+                            ui.set_width(width_of(preset_columns));
+                            // les siens d'abord, puis ceux fournis
+                            let mine = self.presets.iter().filter(|p| !p.builtin);
+                            let given = self.presets.iter().filter(|p| p.builtin);
+                            let all: Vec<Option<&Preset>> =
+                                std::iter::once(None).chain(mine.chain(given).map(Some)).collect();
+                            for row in all.chunks(preset_columns) {
+                                ui.horizontal(|ui| {
+                                    for p in row {
+                                        let Some(p) = p else {
+                                            save |= new_preset_tile(ui, lang).clicked();
+                                            continue;
+                                        };
+                                        let icon = self
+                                            .preset_icons
+                                            .get(&p.icon)
+                                            .or(self.icons.get("_default"));
+                                        let gray = Color32::from_gray(110);
+                                        let resp = tile(ui, preset_id(&p.name), icon, gray, &p.name);
+                                        if resp.clicked() {
+                                            load = Some(p.name.clone());
+                                        }
+                                        if !p.builtin {
+                                            resp.context_menu(|ui| {
+                                                if ui.button(t(lang, "delete")).clicked() {
+                                                    delete = Some(p.name.clone());
+                                                    ui.close();
+                                                }
+                                            });
+                                        }
+                                        if !p.description.is_empty() {
+                                            resp.on_hover_text(&p.description);
+                                        }
+                                    }
+                                });
+                            }
+                        });
+                    });
+                });
+        });
+        self.palette_rect = shown.response.rect;
+        if let Some(type_) = clicked {
+            self.add_node(&type_);
+        }
+        if dragged.is_some() {
+            self.palette_drag = dragged;
+        }
+        if let Some(name) = load {
+            let msg = json!({"op": "preset", "name": name});
+            self.send(Request::Preset(name), msg);
+        }
+        if delete.is_some() {
+            self.delete_dialog = delete;
+        }
+        if save {
+            self.ask_preset_name();
+        }
+    }
+
+    /// Ouvre l'enregistrement d'un preset, prérempli s'il s'agit d'un des
+    /// siens qu'on vient de modifier.
+    fn ask_preset_name(&mut self) {
+        let mine = self
+            .presets
+            .iter()
+            .any(|p| !p.builtin && p.name == self.doc.name);
+        let keep = |s: &String| if mine { s.clone() } else { String::new() };
+        let first = self.preset_icons.keys().next().cloned().unwrap_or_default();
+        let icon = keep(&self.doc.icon);
+        self.save_dialog = Some(SaveDialog {
+            name: keep(&self.doc.name),
+            description: keep(&self.doc.description),
+            icon: if icon.is_empty() { first } else { icon },
+            refused: None,
+        });
+    }
+
+    /// Bord haut du volet, à tirer. Posé après le canevas, qui sinon
+    /// passerait devant.
+    fn palette_handle(&self, ui: &egui::Ui, lang: Lang) {
+        let edge = self.palette_rect;
+        let handle = egui::Id::unique(PALETTE_HANDLE);
+        let strip = egui::Rect::from_min_max(
+            egui::Pos2::new(edge.left(), edge.top() - 4.0),
+            egui::Pos2::new(edge.right(), edge.top() + 4.0),
+        );
+        let grip = ui
+            .interact(strip, handle, egui::Sense::click_and_drag())
+            .on_hover_and_drag_cursor(egui::CursorIcon::ResizeVertical);
+        // une petite poignée, visible sans survol : on voit que ça se tire
+        let lit = grip.hovered() || grip.dragged();
+        let v = ui.visuals();
+        let color = if lit { v.selection.stroke.color } else { v.weak_text_color() };
+        if lit {
+            ui.painter().hline(edge.x_range(), edge.top(), egui::Stroke::new(2.0, color));
+        }
+        let bar = egui::Rect::from_center_size(
+            egui::Pos2::new(edge.center().x, edge.top() + 3.0),
+            Vec2::new(36.0, 3.0),
+        );
+        ui.painter().rect_filled(bar, 1.5, color);
+        if !grip.dragged() {
+            grip.on_hover_text(t(lang, "resize_hint"));
+        }
+    }
+
+    /// Brique glissée depuis le volet : une silhouette suit le pointeur, et la
+    /// brique est posée là où on la lâche (dans un lien si on vise un lien).
+    fn drag_from_palette(&mut self, ui: &egui::Ui, lang: Lang) {
+        let Some(type_) = self.palette_drag.clone() else { return };
+        let (pos, down) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down()));
+        let Some((p, spec)) = pos.zip(self.catalog.get(&type_)) else {
+            self.palette_drag = None;
+            return;
+        };
+        let with = With::New(type_.clone());
+        let swap = self.canvas.aim(ui, lang, &self.catalog, &self.doc, p, &with);
+        if down {
+            let size = Vec2::new(canvas::NODE_W, 28.0) * self.canvas.zoom;
+            let ghost = egui::Rect::from_center_size(p, size);
+            let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("palette-ghost"));
+            let painter = ui.ctx().layer_painter(layer);
+            painter.rect_filled(ghost, 6.0, canvas::tag_color(spec).gamma_multiply(0.85));
+            painter.text(
+                ghost.center(),
+                egui::Align2::CENTER_CENTER,
+                text::node_title(lang, spec),
+                egui::FontId::proportional(13.0),
+                Color32::WHITE,
+            );
+            return;
+        }
+        self.palette_drag = None;
+        self.canvas.stop_aiming();
+        if let Some((doc, id)) = swap {
+            self.doc = doc;
+            self.selected = Some(Selection::Node(id));
+            return;
+        }
+        let dropped = self.canvas.drop_node(&mut self.doc, &self.catalog, &type_, p);
+        if let Some(id) = dropped {
+            self.selected = Some(Selection::Node(id));
+        }
+    }
+
+    /// Ajout depuis le volet : à la suite de la brique choisie si possible.
     fn add_node(&mut self, type_: &str) {
         let chosen = self
             .selected
@@ -1047,19 +1535,7 @@ impl FlowView {
         egui::Panel::top("flow-bar").show(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.menu_button(t(lang, "add"), |ui| {
-                    let mut wanted = None;
-                    for spec in &self.catalog.0 {
-                        if canvas::node_button(ui, lang, spec).clicked() {
-                            wanted = Some(spec.type_.clone());
-                            ui.close();
-                        }
-                    }
-                    if let Some(w) = wanted {
-                        self.add_node(&w);
-                    }
-                });
-                ui.menu_button(t(lang, "presets"), |ui| self.preset_menu(ui, lang));
+                ui.menu_button(t(lang, "file"), |ui| self.file_menu(ui, lang));
                 ui.separator();
                 let can = !self.undo.is_empty() || self.doc != self.committed;
                 if ui
@@ -1080,8 +1556,12 @@ impl FlowView {
                     self.canvas.fit();
                 }
                 if ui.button(t(lang, "arrange")).clicked() {
-                    self.doc.arrange();
+                    self.doc.arrange(&self.catalog);
                     self.canvas.fit();
+                }
+                ui.separator();
+                if ui.button(t(lang, "options")).clicked() {
+                    self.options_open = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.mode == Mode::Idle {
@@ -1129,49 +1609,8 @@ impl FlowView {
 
     // ------------------------------------------------------------- presets
 
-    fn preset_menu(&mut self, ui: &mut egui::Ui, lang: Lang) {
+    fn file_menu(&mut self, ui: &mut egui::Ui, lang: Lang) {
         ui.set_min_width(230.0);
-        let mut load = None;
-        let mut delete = None;
-        for (title, builtin) in [(t(lang, "builtin"), true), (t(lang, "mine"), false)] {
-            ui.weak(title);
-            let mut any = false;
-            for p in self.presets.iter().filter(|p| p.builtin == builtin) {
-                any = true;
-                ui.horizontal(|ui| {
-                    if !builtin
-                        && ui.small_button("🗑").on_hover_text(t(lang, "delete")).clicked()
-                    {
-                        delete = Some(p.name.clone());
-                        ui.close();
-                    }
-                    let mut resp = ui.button(&p.name);
-                    if !p.description.is_empty() {
-                        resp = resp.on_hover_text(&p.description);
-                    }
-                    if resp.clicked() {
-                        load = Some(p.name.clone());
-                        ui.close();
-                    }
-                });
-            }
-            if !any {
-                ui.weak(t(lang, "none_mine"));
-            }
-            ui.separator();
-        }
-        if ui.button(t(lang, "save_as")).clicked() {
-            let taken = self
-                .presets
-                .iter()
-                .any(|p| p.builtin && p.name == self.doc.name);
-            self.save_dialog = Some(SaveDialog {
-                name: if taken { String::new() } else { self.doc.name.clone() },
-                description: if taken { String::new() } else { self.doc.description.clone() },
-            });
-            ui.close();
-        }
-        ui.separator();
         if ui.button(t(lang, "open_file")).clicked() {
             ui.close();
             if let Some(p) = rfd::FileDialog::new().add_filter("JSON", &["json"]).pick_file() {
@@ -1191,15 +1630,6 @@ impl FlowView {
                 }
             }
         }
-        if let Some(name) = load {
-            self.send(
-                Request::Preset(name.clone()),
-                json!({"op": "preset", "name": name}),
-            );
-        }
-        if delete.is_some() {
-            self.delete_dialog = delete;
-        }
     }
 
     fn dialogs(&mut self, ctx: &egui::Context, lang: Lang) {
@@ -1210,15 +1640,28 @@ impl FlowView {
                 .any(|p| !p.builtin && p.name.to_lowercase() == d.name.trim().to_lowercase());
             let mut save = false;
             let modal = egui::Modal::new(egui::Id::unique("flow-save")).show(ctx, |ui| {
-                ui.set_width(320.0);
-                ui.heading(t(lang, "save_as"));
+                ui.set_width(364.0);
+                ui.heading(t(lang, "save_as").trim_end_matches('…'));
                 ui.label(t(lang, "name"));
                 ui.add(egui::TextEdit::singleline(&mut d.name).desired_width(f32::INFINITY));
                 ui.label(t(lang, "description"));
                 ui.add(egui::TextEdit::singleline(&mut d.description).desired_width(f32::INFINITY));
+                ui.label(t(lang, "icon_label"));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = Vec2::splat(4.0);
+                    for (name, icon) in &self.preset_icons {
+                        let id = egui::Id::unique(("preset-icon", name));
+                        if icon_choice(ui, id, icon, d.icon == *name).clicked() {
+                            d.icon = name.clone();
+                        }
+                    }
+                });
                 ui.weak(t(lang, "save_note"));
                 if exists {
                     ui.colored_label(ORANGE, t(lang, "exists"));
+                }
+                if let Some(why) = &d.refused {
+                    ui.colored_label(RED, why);
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -1233,8 +1676,11 @@ impl FlowView {
                 let name = d.name.trim().to_string();
                 self.doc.name = name.clone();
                 self.doc.description = d.description.trim().to_string();
+                self.doc.icon = d.icon.clone();
+                self.saving = Some(d);
                 let msg = json!({"op": "preset_save", "name": name,
                                  "description": self.doc.description, "overwrite": exists,
+                                 "icon": self.doc.icon,
                                  "workflow": self.doc.to_json(&self.catalog)});
                 self.send(Request::PresetSave(name), msg);
             } else if !modal.inner && !modal.should_close() {
@@ -1263,6 +1709,93 @@ impl FlowView {
         }
     }
 }
+
+fn tile_id(type_: &str) -> egui::Id {
+    egui::Id::unique(("palette-tile", type_))
+}
+
+fn preset_id(name: &str) -> egui::Id {
+    egui::Id::unique(("preset-tile", name))
+}
+
+/// Case du volet : pictogramme (ou pastille de couleur) et nom.
+fn tile(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    icon: Option<&egui::TextureHandle>,
+    color: Color32,
+    name: &str,
+) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(TILE, egui::Sense::hover());
+    let resp = ui.interact(rect, id, egui::Sense::click_and_drag());
+    let v = ui.visuals();
+    let fill = if resp.hovered() { v.widgets.hovered.bg_fill } else { v.faint_bg_color };
+    let painter = ui.painter();
+    painter.rect_filled(rect, 6.0, fill);
+    let top = egui::Rect::from_center_size(rect.center_top() + Vec2::new(0.0, 25.0), Vec2::splat(38.0));
+    match icon {
+        Some(icon) => {
+            painter.image(icon.id(), top, FULL, Color32::WHITE);
+        }
+        None => {
+            painter.rect_filled(top.shrink(8.0), 5.0, color);
+        }
+    }
+    tile_name(ui, rect, name);
+    resp
+}
+
+/// Nom sous le pictogramme, sur deux lignes au besoin : « Enregistrer :
+/// image » et « Enregistrer : icône » doivent rester distincts.
+fn tile_name(ui: &egui::Ui, rect: egui::Rect, name: &str) {
+    let color = ui.visuals().text_color();
+    let font = egui::FontId::proportional(11.0);
+    let mut job = egui::text::LayoutJob::simple(name.into(), font, color, rect.width() - 6.0);
+    job.wrap.max_rows = 2;
+    job.halign = egui::Align::Center;
+    let galley = ui.painter().layout_job(job);
+    let at = egui::Pos2::new(rect.center().x, rect.top() + 48.0);
+    ui.painter().galley(at, galley, color);
+}
+
+/// Case « enregistrer ce workflow » : un plus, en pointillés.
+fn new_preset_tile(ui: &mut egui::Ui, lang: Lang) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(TILE, egui::Sense::hover());
+    let resp = ui.interact(rect, egui::Id::unique("preset-new"), egui::Sense::click());
+    let v = ui.visuals();
+    let color = if resp.hovered() { v.strong_text_color() } else { v.weak_text_color() };
+    let r = rect.shrink(1.0);
+    let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+    ui.painter().extend(egui::Shape::dashed_line(&corners, egui::Stroke::new(1.0, color), 4.0, 4.0));
+    let c = rect.center_top() + Vec2::new(0.0, 25.0);
+    let line = egui::Stroke::new(3.0, color);
+    ui.painter().hline(c.x - 9.0..=c.x + 9.0, c.y, line);
+    ui.painter().vline(c.x, c.y - 9.0..=c.y + 9.0, line);
+    tile_name(ui, rect, t(lang, "new_preset"));
+    resp.on_hover_text(t(lang, "new_preset_hint"))
+}
+
+/// Pictogramme à choisir pour un preset.
+fn icon_choice(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    icon: &egui::TextureHandle,
+    chosen: bool,
+) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(46.0), egui::Sense::hover());
+    let resp = ui.interact(rect, id, egui::Sense::click());
+    let v = ui.visuals();
+    if chosen {
+        ui.painter().rect_filled(rect, 6.0, v.selection.bg_fill);
+    } else if resp.hovered() {
+        ui.painter().rect_filled(rect, 6.0, v.widgets.hovered.bg_fill);
+    }
+    ui.painter().image(icon.id(), rect.shrink(5.0), FULL, Color32::WHITE);
+    resp
+}
+
+/// Une texture entière.
+const FULL: egui::Rect = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::Pos2::new(1.0, 1.0));
 
 fn write_json(path: &Path, v: &Value) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
