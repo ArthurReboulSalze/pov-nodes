@@ -29,6 +29,9 @@ on Debian and Ubuntu, also `sudo apt install python3-venv`. The app then
 installs its dependencies in its own environment, `~/.pov-nodes/venv`, so your
 system's Python is left alone. To use another Python, set `POV_NODES_PYTHON`.
 
+On a very bare system the window may ask for `libxkbcommon-x11`
+(`sudo apt install libxkbcommon-x11-0`); ordinary desktops have it.
+
 ### From source
 
 ```sh

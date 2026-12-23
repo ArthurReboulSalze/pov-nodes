@@ -20,10 +20,10 @@ import os
 import sys
 import threading
 
-from . import api, matting
+from . import __version__, api, matting
 from .executor import Cancelled, Executor, NodeFailure
 
-SERVER_INFO = {"name": "pov-nodes", "title": "Pov'Nodes", "version": "0.1.0"}
+SERVER_INFO = {"name": "pov-nodes", "title": "Pov'Nodes", "version": __version__}
 MODERN = ("2026-07-28",)
 LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 _META = "io.modelcontextprotocol/"
